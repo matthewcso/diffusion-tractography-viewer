@@ -1,0 +1,16 @@
+{
+  "cases": [
+    "05",
+    "02",
+    "03",
+    "06",
+    "15"
+  ],
+  "backend": "QnnHtp.dll",
+  "providers": [
+    "QNNExecutionProvider"
+  ],
+  "mean_error": 5.665053777192952e-06,
+  "max_error": 0.0024707913398742676,
+  "calls": 1900
+}

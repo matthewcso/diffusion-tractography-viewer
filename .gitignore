@@ -1,0 +1,44 @@
+# Restricted study inputs and Word drafts
+data/
+manuscript/
+*.xls
+*.xlsx
+*.nii
+*.nii.gz
+~$*.docx
+*.review.json
+*.editorial.json
+
+# Generated and internal outputs
+results/intermediate/
+results/*/intermediate/
+results/final/manuscript_included/
+*.joblib
+*.rds
+docs/AUDIT.md
+docs/audit.md
+docs/table_descriptions.json
+
+# Local files and caches
+.env
+.env.*
+*:Zone.Identifier
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ipynb_checkpoints/
+.Rhistory
+.RData
+.Rproj.user/
+Rplots.pdf
+
+# All full-resolution local imaging derivatives, including tagged tracks
+results/final/imaging/
+results/final/MRI_viewer.html
+*.trk
+*.onnx
+*.pt
+*.bin
+*.npy
+.venv/
+docs/word_pipeline/bindings/
