@@ -969,3 +969,17 @@ a {
     font-size: 11px;
   }
 }
+@media (max-width: 365px) {
+  .header-inner {
+    column-gap: 6px;
+  }
+  .tab-btn,
+  .upload-btn {
+    padding-inline: 7px;
+    font-size: 11px;
+  }
+  .diagnosis {
+    margin-left: 0;
+    max-width: 125px;
+  }
+}

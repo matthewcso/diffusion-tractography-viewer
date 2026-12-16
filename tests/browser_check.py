@@ -159,6 +159,8 @@ with sync_playwright() as p:
     page.set_viewport_size({"width": 390, "height": 844})
     snap("mobile")
     assert page.evaluate("document.body.scrollWidth<=innerWidth")
+    page.set_viewport_size({"width": 320, "height": 844})
+    assert page.evaluate("document.body.scrollWidth<=innerWidth")
     assert not errors, errors
     print("Viewer checks passed")
     b.close()
