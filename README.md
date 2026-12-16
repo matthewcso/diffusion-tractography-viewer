@@ -1,12 +1,12 @@
 [Open the live demo on GitHub Pages](https://matthewcso.github.io/diffusion-tractography-viewer/)
 
-# Visualization of white matter tracts in the human brain
+# Diffusion MRI and tractography
 
-It was basically created so that I could look at the white matter tracts myself, and I take no credit for the output.
+Visualization of white matter tracts in the human brain. For mostly personal use; I take no responsibility.
 
-The tract segmentation was performed by [TractSeg](https://github.com/MIC-DKFZ/TractSeg) ([Wasserthal, Neher & Maier-Hein, 2018](https://doi.org/10.1016/j.neuroimage.2018.07.070)), with structural segmentation by [SynthSeg](https://github.com/BBillot/SynthSeg) ([Billot et al., 2023](https://doi.org/10.1016/j.media.2023.102789)). I intentionally included examples of nonstandard anatomy for visualization purposes. The segmentations and reconstructed tracts may be incorrect, particularly around lesions. For example, sub-03 in ds004910 has a large meningioma abutting the right cerebellar hemisphere.
+The tract segmentation was performed by [TractSeg](https://github.com/MIC-DKFZ/TractSeg) ([Wasserthal, Neher & Maier-Hein, 2018](https://doi.org/10.1016/j.neuroimage.2018.07.070)) with structural segmentation by [SynthSeg](https://github.com/BBillot/SynthSeg) ([Billot et al., 2023](https://doi.org/10.1016/j.media.2023.102789)). Nonstandard anatomy is intentionally included for visualization purposes and may be incorrect (for example, ds004910 has a large meningioma abutting the right cerebellar hemisphere).
 
-The remainder of this demo and README was created by an AI coding tool (GPT 6.3 Astra) and may contain errors.
+Otherwise, the remainder of this demo and README was created by an AI coding tool (GPT 6.3 Astra) and may contain errors.
 
 ![Simultaneous SynthSeg and segmented fiber overlays](docs/preview.png)
 
