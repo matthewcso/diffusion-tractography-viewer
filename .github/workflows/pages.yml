@@ -1,0 +1,64 @@
+name: Publish MRI demo
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - docs/index.html
+      - docs/viewer.css
+      - docs/viewer.js
+      - docs/metadata.js
+      - docs/examples/sub-*.js
+      - .github/workflows/pages.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Stage only the public viewer and approved OpenNeuro examples
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p _site/examples
+          for file in index.html viewer.css viewer.js metadata.js examples/sub-{02,03,05,06,15}.js; do
+            test -s "docs/$file" && test ! -L "docs/$file" || exit 1
+            cp "docs/$file" "_site/$file"
+          done
+          node --check _site/viewer.js
+          node --check _site/metadata.js
+          python - <<'PY'
+          import json, pathlib
+          for path in pathlib.Path("_site/examples").glob("*.js"):
+              text = path.read_text()
+              assert text.startswith("window.acceptScan(") and text.endswith(");")
+              scan = json.loads(text[18:-2])
+              assert path.stem == "sub-" + scan["id"]
+              assert all(scan[k] for k in ("flair", "labels", "lines", "masks", "fa", "dec", "b0", "dwi", "md", "ad", "rd"))
+          PY
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: _site
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: publish
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

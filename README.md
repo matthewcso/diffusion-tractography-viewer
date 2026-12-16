@@ -1,5 +1,9 @@
 # Diffusion MRI and tractography
 
+**[Open the live five-scan demo](https://matthewcso.github.io/diffusion-tractography-viewer/)**
+
+GitHub Pages publishes the four browser files and five processed OpenNeuro examples listed in [the deployment workflow](.github/workflows/pages.yml). The site is public. Changes to the viewer on `main` redeploy automatically.
+
 Open **[docs/index.html](docs/index.html)** from a local checkout in a recent browser. Keep the files in `docs/examples/` beside the viewer. The viewer works offline and loads one scan at a time. To create a portable HTML file containing all five scans, run `python 07_offline.py`. The default output is `results/final/MRI_viewer.html`.
 
 ![Simultaneous SynthSeg and segmented fiber overlays](docs/preview.png)
