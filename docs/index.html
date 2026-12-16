@@ -4,9 +4,9 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Diffusion MRI &amp; tractography</title>
-    <link rel="stylesheet" href="viewer.css?v=locate" />
+    <link rel="stylesheet" href="viewer.css?v=search" />
     <script defer src="metadata.js"></script>
-    <script defer src="viewer.js?v=locate"></script>
+    <script defer src="viewer.js?v=search"></script>
   </head>
   <body>
     <header class="app-header">
@@ -281,6 +281,15 @@
               </div>
               <div id="bundleBox" hidden>
                 <label for="bundle">TractSeg bundle <em id="swatch"></em></label
+                ><input
+                  id="bundleSearch"
+                  class="bundle-search"
+                  type="search"
+                  placeholder="Search tracts (e.g. Corticospinal, CC)"
+                  aria-label="Search TractSeg bundles"
+                  autocomplete="off"
+                  spellcheck="false"
+                /><output id="bundleResults" aria-live="polite"></output
                 ><select class="scan-select" id="bundle"></select
                 ><label id="maskLabel"
                   ><input type="checkbox" id="showMask" />Show selected bundle
@@ -404,8 +413,9 @@
           the dominant axis. Red indicates left–right, green anterior–posterior
           and blue superior–inferior. The two sides of a tract share a color in
           segmentation mode. Hover over any visible segmented path in 3D or on a
-          slice to read its name and side. Choose a bundle to isolate its paths
-          and inspect its predicted voxel mask.
+          slice to read its name and side. Choose a bundle, or search by tract
+          name or abbreviation (for example Corticospinal or CC), to isolate
+          its paths and inspect its predicted voxel mask.
         </p>
         <p>
           The pretrained

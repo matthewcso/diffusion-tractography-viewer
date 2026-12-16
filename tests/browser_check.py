@@ -130,6 +130,57 @@ with sync_playwright() as p:
     page.locator("#length").press("ArrowLeft")
     page.locator("#segmented").click()
     assert img("three") == original
+
+    def bundle_filter():
+        return page.evaluate("""() => ({
+          buttons: [...document.querySelectorAll('#key button')]
+            .filter(b => !b.hidden).map(b => b.textContent.trim()),
+          options: [...document.querySelectorAll('#bundle option')]
+            .filter(o => !o.hidden && o.value !== '0')
+            .map(o => Number(o.value)),
+          status: document.querySelector('#bundleResults').textContent,
+        })""")
+
+    search = page.locator("#bundleSearch")
+    search.fill("CoRtIcOsPiNaL")
+    assert bundle_filter() == {
+        "buttons": ["CST left", "CST right"],
+        "options": [15, 16],
+        "status": "2 matching tracts",
+    }
+    search.fill("CC")
+    cc = bundle_filter()
+    assert cc["buttons"] == [
+        "CC 1",
+        "CC 2",
+        "CC 3",
+        "CC 4",
+        "CC 5",
+        "CC 6",
+        "CC 7",
+        "CC",
+    ]
+    assert len(cc["options"]) == 8 and cc["status"] == "8 matching tracts"
+    search.fill("cc1")
+    assert bundle_filter() == {
+        "buttons": ["CC 1"],
+        "options": [6],
+        "status": "1 matching tract",
+    }
+    search.fill("no such tract")
+    assert bundle_filter() == {
+        "buttons": [],
+        "options": [],
+        "status": "No matching tracts",
+    }
+    search.fill("")
+    assert len(bundle_filter()["buttons"]) == 72 and bundle_filter()["status"] == ""
+    search.fill("Corticospinal")
+    page.locator("#key button:visible").nth(1).click()
+    awaitload("05")
+    assert page.evaluate("chosen===16 && $('showMask').checked")
+    search.fill("")
+    assert page.locator("#key").is_hidden()
     page.select_option("#bundle", "15")
     awaitload("05")
     assert page.evaluate("vol[bundleMaskKey(15)].length===160*160*96/8")

@@ -405,6 +405,53 @@ function longName(n) {
     " · ",
   );
 }
+const tractSearchTokens = (text) =>
+  text
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+const bundleSearchIndex = BUNDLES.map((name) => {
+  const tokens = new Set();
+  for (const text of [name, name.replaceAll("_", " "), longName(name)]) {
+    const parts = tractSearchTokens(text);
+    for (const token of parts) tokens.add(token);
+    if (parts.length) tokens.add(parts.join(""));
+  }
+  return [...tokens];
+});
+const bundleQuery = () => tractSearchTokens($("bundleSearch").value);
+function bundleMatches(index, query) {
+  if (!query.length) return true;
+  const tokens = bundleSearchIndex[index - 1];
+  return query.every((part) => tokens.some((token) => token.startsWith(part)));
+}
+function applyBundleFilter() {
+  const query = bundleQuery(),
+    searching = query.length > 0,
+    chosenValue = Number($("bundle").value) || 0;
+  let matches = 0;
+  [...$("bundle").options].forEach((option, i) => {
+    if (!i) {
+      option.hidden = false;
+      return;
+    }
+    const matched = !searching || bundleMatches(i, query);
+    if (searching && matched) matches++;
+    option.hidden = searching && i !== chosenValue && !matched;
+  });
+  [...$("key").children].forEach((button, i) => {
+    const matched = !searching || bundleMatches(i + 1, query);
+    button.hidden = searching && !matched;
+  });
+  $("key").hidden = !!chosen && !searching;
+  $("bundleResults").textContent = searching
+    ? matches
+      ? matches + (matches === 1 ? " matching tract" : " matching tracts")
+      : "No matching tracts"
+    : "";
+}
 function refreshBundle() {
   chosen = Number($("bundle").value);
   $("bundleBox").hidden = !segmented;
@@ -420,7 +467,6 @@ function refreshBundle() {
   $("standard").setAttribute("aria-pressed", String(!segmented && !voxelMode));
   $("segmented").setAttribute("aria-pressed", String(segmented));
   $("maskLabel").hidden = !chosen;
-  $("key").hidden = !!chosen;
   $("swatch").hidden = !chosen;
   $("swatch").style.background = rgb(chosen);
   $("modelTitle").textContent = segmented
@@ -433,6 +479,7 @@ function refreshBundle() {
   $("bundle").title = chosen
     ? longName(BUNDLES[chosen - 1])
     : "All labeled streamlines";
+  applyBundleFilter();
 }
 function tri(X, Y, Z, arr, col, c) {
   if (X < 0 || Y < 0 || Z < 0 || X >= 159 || Y >= 159 || Z >= 95) return 0;
@@ -1131,6 +1178,13 @@ function bind() {
       showRequestedLayers();
       render();
     };
+  $("bundleSearch").oninput = refreshBundle;
+  $("bundleSearch").onkeydown = (e) => {
+    if (e.key === "Escape" && e.currentTarget.value) {
+      e.currentTarget.value = "";
+      refreshBundle();
+    }
+  };
   $("bundle").onchange = () => {
     refreshBundle();
     if (chosen) {

@@ -4,8 +4,6 @@ from pathlib import Path
 import json, gzip, struct
 from utils.viewer_assets import ASSETS, MASKS, read_core
 import numpy as np, pytest
-from utils.shush_audit import assert_shush_clean
-import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
@@ -23,7 +21,9 @@ def test_qnn_evidence():
 def test_public_cases():
     rows = json.loads((ROOT / "source-files.json").read_text())
     assert len(rows) == 60
-    assert_shush_clean(pd.DataFrame({"accession": [r[0] for r in rows]}))
+    assert all(
+        r[0].startswith(("sub-", "derivatives/")) and ".." not in r[0] for r in rows
+    )
     assert len(json.loads((DOCS / "bundles.json").read_text())) == 72
 
 

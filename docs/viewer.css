@@ -954,6 +954,37 @@ a {
   min-width: 0;
   width: 100%;
 }
+.bundle-search {
+  width: 100%;
+  min-width: 0;
+  margin-top: 6px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 7px 11px;
+  font-family: var(--sans);
+  font-size: 0.8rem;
+  min-height: 36px;
+}
+.bundle-search:hover,
+.bundle-search:focus {
+  border-color: var(--border-strong);
+  outline: none;
+}
+.bundle-search::placeholder {
+  color: var(--text-muted);
+  opacity: 1;
+}
+#bundleResults {
+  display: block;
+  margin-top: 4px;
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+#bundleResults:empty {
+  display: none;
+}
 #legend {
   justify-content: space-around;
 }

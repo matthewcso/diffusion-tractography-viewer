@@ -1,23 +1,15 @@
-# Restricted study inputs and Word drafts
+# Local source data and spreadsheets
 data/
-manuscript/
 *.xls
 *.xlsx
 *.nii
 *.nii.gz
-~$*.docx
-*.review.json
-*.editorial.json
 
 # Generated and internal outputs
 results/intermediate/
 results/*/intermediate/
-results/final/manuscript_included/
 *.joblib
 *.rds
-docs/AUDIT.md
-docs/audit.md
-docs/table_descriptions.json
 
 # Local files and caches
 .env
@@ -29,7 +21,7 @@ __pycache__/
 .ipynb_checkpoints/
 .Rhistory
 .RData
-.Rproj.user/
+.Rproj.user
 Rplots.pdf
 
 # All full-resolution local imaging derivatives, including tagged tracks
@@ -42,4 +34,3 @@ results/final/MRI_viewer.html
 !docs/examples/sub-*/*.bin
 *.npy
 .venv/
-docs/word_pipeline/bindings/

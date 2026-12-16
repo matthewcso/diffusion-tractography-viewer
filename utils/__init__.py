@@ -1,1 +1,1 @@
-"""Local disclosure and research utilities."""
+"""Shared utilities for the viewer pipeline."""

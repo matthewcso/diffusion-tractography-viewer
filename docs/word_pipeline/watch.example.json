@@ -1,9 +1,0 @@
-{
-  "document": "manuscript/tracked_manuscript/Working.docx",
-  "analysis_inputs": ["results/word_artifacts.json"],
-  "command": ["python", "09_sync_manuscript_word.py", "sync",
-              "--document", "manuscript/tracked_manuscript/Working.docx",
-              "--bindings", "docs/word_pipeline/bindings/Working.json",
-              "--artifacts", "results/word_artifacts.json"]
-}
-
