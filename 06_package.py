@@ -1,7 +1,8 @@
-"""Pack display-only derivatives as one offline, lazy-loaded script per case."""
+"""Pack FLAIR and tracts as the core asset, with optional layers stored separately."""
 
-import os, sys, struct, json, base64, gzip
+import os, sys, struct, json, gzip
 from pathlib import Path
+from utils.viewer_assets import write_scan
 import numpy as np, nibabel as nb, scipy.ndimage as ndi
 
 case = sys.argv[1]
@@ -50,18 +51,14 @@ def norm(x, mx):
 
 
 def encoded(data):
-    return base64.b64encode(
-        gzip.compress(
-            memoryview(np.ascontiguousarray(data)).cast("B"), compresslevel=4, mtime=0
-        )
-    ).decode("ascii")
+    return gzip.compress(
+        memoryview(np.ascontiguousarray(data)).cast("B"), compresslevel=4, mtime=0
+    )
 
 
-pkg = dict(
-    id=case,
+layers = dict(
     flair=encoded(norm(F, np.percentile(F[L > 0], 99.8) * 1.05)),
     labels=encoded(L),
-    transform=np.linalg.inv(to_disp)[:3].ravel().tolist(),
 )
 del F, L
 for k, n, mx in [
@@ -74,13 +71,13 @@ for k, n, mx in [
 ]:
     a = nb.load(out / (n + ".nii.gz")).get_fdata(dtype="f4")
     # Keep the original field of view for b0 and mean DWI.
-    pkg[k] = encoded(norm(a, mx or np.percentile(a[mask], 99.2) * 1.08))
+    layers[k] = encoded(norm(a, mx or np.percentile(a[mask], 99.2) * 1.08))
 fa = ref.get_fdata(dtype="f4")
 V = np.load(out / "v.npy")
 dec = np.abs(V @ (to_disp[:3, :3] / 1.5).T.astype("f4")) * fa[..., None]
-pkg["dec"] = encoded(norm(dec, 0.82))
+layers["dec"] = encoded(norm(dec, 0.82))
 bun = np.load(out / "bundles.npy")
-pkg["masks"] = encoded(bun)
+layers["masks"] = encoded(bun)
 p = np.fromfile(out / "tracks.bin", "<f4")
 idx = p.view("<i4")
 paths = []
@@ -130,20 +127,20 @@ for j in select:
     assert np.all((xyz > 0) & (xyz < 192))
     buf.extend(struct.pack("<HHH", len(xyz), n - 1, int(labels[j])))
     buf.extend(np.rint(xyz * 128).astype("<u2").tobytes())
-pkg["lines"] = encoded(np.frombuffer(buf, "u1"))
-pkg["standard"] = len(standard)
-pkg["counts"] = np.bincount(labels[select], minlength=73).tolist()
-dest = Path(f"docs/examples/sub-{case}.js")
-dest.write_text(
-    "window.acceptScan(" + json.dumps(pkg, separators=(",", ":")) + ");",
-    encoding="utf-8",
+layers["lines"] = encoded(np.frombuffer(buf, "u1"))
+metadata = dict(
+    id=case,
+    transform=np.linalg.inv(to_disp)[:3].ravel().tolist(),
+    standard=len(standard),
+    counts=np.bincount(labels[select], minlength=73).tolist(),
 )
+size = write_scan(Path(f"docs/examples/sub-{case}"), metadata, layers)
 print(
     case,
     len(paths),
     len(select),
-    sum(pkg["counts"][1:]),
-    np.count_nonzero(pkg["counts"][1:]),
-    dest.stat().st_size,
+    sum(metadata["counts"][1:]),
+    np.count_nonzero(metadata["counts"][1:]),
+    size,
     flush=True,
 )

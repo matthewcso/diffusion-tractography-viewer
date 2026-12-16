@@ -39,6 +39,7 @@ results/final/MRI_viewer.html
 *.onnx
 *.pt
 *.bin
+!docs/examples/sub-*/*.bin
 *.npy
 .venv/
 docs/word_pipeline/bindings/

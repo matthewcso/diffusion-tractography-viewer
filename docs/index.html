@@ -4,9 +4,9 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Diffusion MRI &amp; tractography</title>
-    <link rel="stylesheet" href="viewer.css" />
+    <link rel="stylesheet" href="viewer.css?v=layers" />
     <script defer src="metadata.js"></script>
-    <script defer src="viewer.js"></script>
+    <script defer src="viewer.js?v=layers"></script>
   </head>
   <body>
     <header class="app-header">
@@ -185,7 +185,15 @@
               >
             </div>
             <div id="tractTip" role="tooltip" hidden></div>
-            <div id="loading" role="status">Loading scan…</div>
+            <div id="loading" class="blocking">
+              <span id="loadingText" role="status">Opening scan…</span>
+              <progress
+                id="loadingBar"
+                aria-label="Scan loading progress"
+              ></progress>
+              <span id="loadingDetail" hidden></span>
+              <button id="retryLoad" hidden>Retry</button>
+            </div>
           </div>
           <aside class="overlays-panel">
             <div class="panel-header-row">

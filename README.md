@@ -12,9 +12,9 @@ Otherwise, the remainder of this demo and README was created by an AI coding too
 
 ## Open the viewer
 
-GitHub Pages publishes the four browser files and five processed OpenNeuro examples listed in [the deployment workflow](.github/workflows/pages.yml). The site is public. Changes to the viewer on `main` redeploy automatically.
+GitHub Pages publishes the viewer and five processed OpenNeuro examples listed in [the deployment workflow](.github/workflows/pages.yml). Changes to the viewer on `main` redeploy automatically. The initial download contains FLAIR and the paths used by the three tractography modes. Other images, anatomical labels and bundle masks load as you use them.
 
-Open **[docs/index.html](docs/index.html)** from a local checkout in a recent browser. Keep the files in `docs/examples/` beside the viewer. The viewer works offline and loads one scan at a time. To create a portable HTML file containing all five scans, run `python 07_offline.py`. The default output is `results/final/MRI_viewer.html`.
+To run a local copy, serve the `docs` directory with `python -m http.server 8000 --directory docs` and open [localhost on port 8000](http://localhost:8000). For a single file you can open offline, run `python 07_offline.py` and open `results/final/MRI_viewer.html`. The offline file contains all five scans and unpacks layers as you use them.
 
 ## Explore a scan
 

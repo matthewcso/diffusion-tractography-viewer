@@ -608,13 +608,43 @@ section i + i {
 }
 #loading {
   position: absolute;
-  inset: 0;
-  background: #080e14ef;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(340px, calc(100% - 24px));
   display: grid;
-  place-content: center;
-  font: 14px var(--mono);
+  gap: 8px;
+  padding: 12px 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: #080e14f5;
   color: var(--accent);
+  font: 13px var(--mono);
   z-index: 15;
+  pointer-events: none;
+}
+#loading.blocking {
+  inset: 0;
+  width: auto;
+  transform: none;
+  place-content: center;
+  grid-template-columns: min(320px, 100%);
+  border: 0;
+  border-radius: 0;
+  pointer-events: auto;
+}
+#loadingBar {
+  width: 100%;
+  height: 8px;
+  accent-color: var(--accent);
+}
+#loadingDetail {
+  font-size: 11px;
+  color: #b6c6d2;
+}
+#retryLoad {
+  justify-self: start;
+  pointer-events: auto;
 }
 aside label,
 .note {

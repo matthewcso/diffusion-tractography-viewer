@@ -8,7 +8,8 @@ on:
       - docs/viewer.css
       - docs/viewer.js
       - docs/metadata.js
-      - docs/examples/sub-*.js
+      - docs/examples/**
+      - utils/viewer_assets.py
       - .github/workflows/pages.yml
   workflow_dispatch:
 
@@ -31,20 +32,30 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p _site/examples
-          for file in index.html viewer.css viewer.js metadata.js examples/sub-{02,03,05,06,15}.js; do
+          for file in index.html viewer.css viewer.js metadata.js; do
             test -s "docs/$file" && test ! -L "docs/$file" || exit 1
             cp "docs/$file" "_site/$file"
           done
           node --check _site/viewer.js
           node --check _site/metadata.js
           python - <<'PY'
-          import json, pathlib
-          for path in pathlib.Path("_site/examples").glob("*.js"):
-              text = path.read_text()
-              assert text.startswith("window.acceptScan(") and text.endswith(");")
-              scan = json.loads(text[18:-2])
-              assert path.stem == "sub-" + scan["id"]
-              assert all(scan[k] for k in ("flair", "labels", "lines", "masks", "fa", "dec", "b0", "dwi", "md", "ad", "rd"))
+          from pathlib import Path
+          from shutil import copyfile
+
+          from utils.viewer_assets import ASSETS, CASES, read_core
+
+          for case in CASES:
+              source = Path("docs/examples") / f"sub-{case}"
+              target = Path("_site/examples") / source.name
+              target.mkdir()
+              meta, _ = read_core(source / "core.bin")
+              assert meta["id"] == case and meta["version"] == 1
+              for name in ("core", *ASSETS):
+                  asset = source / (name + ".bin")
+                  assert asset.is_file() and not asset.is_symlink()
+                  if name != "core":
+                      assert asset.stat().st_size == meta["sizes"][name]
+                  copyfile(asset, target / asset.name)
           PY
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:

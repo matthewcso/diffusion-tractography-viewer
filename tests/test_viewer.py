@@ -1,7 +1,8 @@
 """Validate all packed examples without a browser or a local model installation."""
 
 from pathlib import Path
-import base64, json, gzip, struct
+import json, gzip, struct
+from utils.viewer_assets import ASSETS, MASKS, read_core
 import numpy as np, pytest
 from utils.shush_audit import assert_shush_clean
 import pandas as pd
@@ -28,33 +29,17 @@ def test_public_cases():
 
 @pytest.mark.parametrize("case", IDS)
 def test_data(case):
-    s = (DOCS / f"examples/sub-{case}.js").read_text()
-    assert s.startswith("window.acceptScan(") and s.endswith(");")
-    d = json.loads(s[18:-2])
-    assert set(d) == {
-        "id",
-        "flair",
-        "labels",
-        "transform",
-        "b0",
-        "dwi",
-        "fa",
-        "md",
-        "ad",
-        "rd",
-        "dec",
-        "masks",
-        "lines",
-        "standard",
-        "counts",
-    }
-    assert d["id"] == case and d["standard"] == 12000
+    folder = DOCS / f"examples/sub-{case}"
+    d, core = read_core(folder / "core.bin")
+    assert set(d) == {"id", "transform", "standard", "counts", "sizes", "version"}
+    assert d["id"] == case and d["standard"] == 12000 and d["version"] == 1
     assert np.isfinite(d["transform"]).all()
+    assert set(d["sizes"]) == {"flair", "lines", *ASSETS}
 
     def get(key):
-        return np.frombuffer(
-            gzip.decompress(base64.b64decode(d[key], validate=True)), dtype="u1"
-        )
+        packed = core[key] if key in core else (folder / (key + ".bin")).read_bytes()
+        assert len(packed) == d["sizes"][key]
+        return np.frombuffer(gzip.decompress(packed), dtype="u1")
 
     for k in ["b0", "dwi", "fa", "md", "ad", "rd", "dec", "flair", "labels"]:
         x = get(k)
@@ -67,13 +52,16 @@ def test_data(case):
     assert set(np.unique(get("labels"))) <= set(
         json.loads((DOCS / "lut.json").read_text())["I"]
     )
-    masks = get("masks").reshape(160, 160, 96, 9)
-    assert np.count_nonzero(masks) > 5000
-    for l, r in [(0, 1), (14, 15)]:
-        centers = [
-            np.nonzero(masks[..., i // 8] & (128 >> (i % 8)))[0].mean() for i in (l, r)
-        ]
-        assert centers[0] > centers[1]  # LAS grid
+    centers = {}
+    for key in MASKS:
+        packed = get(key)
+        assert len(packed) == 160 * 160 * 96 // 8
+        if key in ("mask-01", "mask-02", "mask-15", "mask-16"):
+            mask = np.unpackbits(packed).reshape(160, 160, 96)
+            assert np.count_nonzero(mask) > 100
+            centers[key] = mask.nonzero()[0].mean()
+    for left, right in [("mask-01", "mask-02"), ("mask-15", "mask-16")]:
+        assert centers[left] > centers[right]  # LAS grid
     a = get("lines").view("<u2")
     offset = 0
     count = np.zeros(73, "i4")

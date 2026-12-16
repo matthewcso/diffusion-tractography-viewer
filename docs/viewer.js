@@ -14,14 +14,11 @@ let pos = [96, 96, 106],
   cols = ["ns", "nc", "na"];
 const canvas = $("three"),
   rad = Math.PI / 180;
-async function unpack(str) {
-  const bin = atob(str),
-    u = new Uint8Array(bin.length);
-  for (let i = 0; i < u.length; i++) u[i] = bin.charCodeAt(i);
-  const out = new Blob([u])
+async function unpack(bytes) {
+  const stream = new Blob([bytes])
     .stream()
     .pipeThrough(new DecompressionStream("gzip"));
-  return new Uint8Array(await new Response(out).arrayBuffer());
+  return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 // Keep the picking buffer in the same pixel grid as the depth-tested renderer.
 const picks = [0, 1, 2, 3].map(
@@ -326,7 +323,6 @@ let ready = false,
   chosen = 0,
   handle = 0,
   view = "multi_3d",
-  ticket = 0,
   contrast = 1;
 const scans = ["05", "02", "03", "06", "15"],
   lmap = {},
@@ -464,14 +460,19 @@ function drawSlice(i) {
     v = i === 2 ? 1 : 2;
   const img = small.createImageData(192, 192),
     data = img.data,
-    base = $("base").value,
+    base = vol[$("base").value] ? $("base").value : "flair",
     arr = vol[base],
     m = vol.transform;
   picks[i].fill(0);
   const q = pos.slice(),
     alpha = isOn("master") && isOn("synth") ? +$("anatomy").value : 0;
   const fiber = isOn("master") && isOn("tract") ? +$("opacity").value : 0;
-  const mask = fiber > 0 && segmented && chosen && $("showMask").checked,
+  const mask =
+      fiber > 0 &&
+      segmented &&
+      chosen &&
+      $("showMask").checked &&
+      vol[bundleMaskKey(chosen)],
     clr = palette[chosen];
   for (let row = 0; row < 192; row++) {
     q[v] = 191 - row;
@@ -496,7 +497,7 @@ function drawSlice(i) {
       r *= contrast;
       g *= contrast;
       b *= contrast;
-      const lab = vol.labels[k];
+      const lab = alpha && vol.labels?.[k];
       if (alpha && lab) {
         const a = lmap[lab].rgb;
         r += alpha * (a[0] - r);
@@ -512,9 +513,9 @@ function drawSlice(i) {
         Y < 159.5 &&
         Z < 95.5
       ) {
-        const h =
-          ((Math.round(X) * 160 + Math.round(Y)) * 96 + Math.round(Z)) * 9;
-        if (vol.masks[h + ((chosen - 1) >> 3)] & (128 >> ((chosen - 1) % 8))) {
+        const index =
+          (Math.round(X) * 160 + Math.round(Y)) * 96 + Math.round(Z);
+        if (mask[index >> 3] & (128 >> (index & 7))) {
           r += (clr[0] - r) * fiber;
           g += (clr[1] - g) * fiber;
           b += (clr[2] - b) * fiber;
@@ -578,11 +579,13 @@ function slices() {
     $("r" + i).value = pos[i];
     $("o" + i).value = pos[i] + 1;
   }
-  const lab = vol.labels[(pos[0] * 192 + pos[1]) * 192 + pos[2]];
-  $("region").textContent =
-    (lab ? lmap[lab].name : "Outside labeled anatomy") +
-    "  ·  " +
-    $("base").selectedOptions[0].text.split(" · ")[0];
+  const lab = vol.labels?.[(pos[0] * 192 + pos[1]) * 192 + pos[2]];
+  const image = vol[$("base").value]
+    ? $("base").selectedOptions[0].text.split(" · ")[0]
+    : "FLAIR";
+  $("region").textContent = vol.labels
+    ? (lab ? lmap[lab].name : "Outside labeled anatomy") + "  ·  " + image
+    : image;
   $("opVal").value = Math.round(100 * $("opacity").value) + "%";
   $("anVal").value = Math.round(100 * $("anatomy").value) + "%";
   $("opacity").disabled = !isOn("tract") || !isOn("master");
@@ -638,111 +641,324 @@ function reset() {
   refreshBundle();
   setLayout("multi_3d");
 }
-function loadScan() {
-  const name = $("scan").value;
-  ticket++;
+// Keep current and recently viewed scans decoded so switching back is fast.
+const scanCache = new Map();
+const activeLoads = new Map();
+const failedLoads = new Map();
+let scanRequest;
+const bundleMaskKey = (bundle) => "mask-" + String(bundle).padStart(2, "0");
+const afterPaint = () =>
+  new Promise((resolve) =>
+    requestAnimationFrame(() => requestAnimationFrame(resolve)),
+  );
+const displayBytes = (bytes) =>
+  bytes >= 1000000
+    ? (bytes / 1000000).toFixed(1) + " MB"
+    : bytes >= 1000
+      ? (bytes / 1000).toFixed(1) + " kB"
+      : bytes + " B";
+
+function updateLoading() {
+  const panel = $("loading");
+  const job = activeLoads.values().next().value;
+  const failure = failedLoads.values().next().value;
+  panel.hidden = !job && !failure;
+  panel.classList.toggle("blocking", !ready);
+  const bar = $("loadingBar");
+  const detail = $("loadingDetail");
+  $("retryLoad").hidden = !!job || !failure;
+  bar.hidden = !job;
+  detail.hidden = !job || !job.reading || !job.total;
+  if (!job) {
+    if (failure) {
+      $("loadingText").textContent = failure.message;
+      $("retryLoad").onclick = failure.retry;
+    }
+    return;
+  }
+  const text = (job.reading ? "Downloading " : "Preparing ") + job.label + "…";
+  if ($("loadingText").textContent !== text)
+    $("loadingText").textContent = text;
+  if (job.reading && job.total) {
+    bar.max = job.total;
+    bar.value = job.received;
+    const percent = Math.floor((100 * job.received) / job.total);
+    detail.textContent =
+      displayBytes(job.received) +
+      " / " +
+      displayBytes(job.total) +
+      " · " +
+      percent +
+      "%";
+  } else {
+    bar.removeAttribute("value");
+  }
+}
+
+function loadAsset(key, label, total, operation) {
+  if (activeLoads.has(key)) return activeLoads.get(key).promise;
+  const signal = scanRequest.signal;
+  const job = { label, received: 0, total, reading: !window.embeddedScans };
+  activeLoads.set(key, job);
+  failedLoads.delete(key);
+  updateLoading();
+  job.promise = (async () => {
+    try {
+      await operation(job, signal);
+      return !signal.aborted;
+    } catch (error) {
+      if (!signal.aborted) {
+        failedLoads.set(key, {
+          message: "Could not load " + label + ". " + error.message,
+          retry: () => {
+            if (key === "core") loadScan();
+            else if (key === bundleMaskKey(chosen)) requestBundleMask(true);
+            else requestLayer(key);
+          },
+        });
+      }
+      return false;
+    } finally {
+      if (!signal.aborted) {
+        activeLoads.delete(key);
+        updateLoading();
+      }
+    }
+  })();
+  return job.promise;
+}
+
+async function downloadAsset(id, key, job, signal) {
+  if (window.embeddedScans) {
+    await afterPaint();
+    signal.throwIfAborted();
+    const encoded = atob(window.embeddedScans[id][key]);
+    const bytes = new Uint8Array(encoded.length);
+    for (let i = 0; i < bytes.length; i++) bytes[i] = encoded.charCodeAt(i);
+    return bytes;
+  }
+  if (location.protocol === "file:")
+    throw new Error("Open the standalone HTML or serve this folder over HTTP.");
+  const response = await fetch("examples/sub-" + id + "/" + key + ".bin", {
+    signal,
+  });
+  if (!response.ok || !response.body)
+    throw new Error("HTTP " + response.status);
+  const reader = response.body.getReader();
+  const chunks = [];
+  const prefix = new Uint8Array(4);
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!job.total && job.received < prefix.length) {
+      prefix.set(value.subarray(0, prefix.length - job.received), job.received);
+      if (job.received + value.length >= prefix.length)
+        job.total = new DataView(prefix.buffer).getUint32(0, true);
+    }
+    job.received += value.length;
+    chunks.push(value);
+    updateLoading();
+  }
+  if (!job.total || job.received !== job.total)
+    throw new Error("Incomplete download.");
+  job.reading = false;
+  updateLoading();
+  const bytes = new Uint8Array(job.received);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return bytes;
+}
+
+async function readScan(id, job, signal) {
+  const bytes = await downloadAsset(id, "core", job, signal);
+  const header = new DataView(bytes.buffer);
+  const start = 8 + header.getUint32(4, true);
+  const data = JSON.parse(new TextDecoder().decode(bytes.subarray(8, start)));
+  const split = start + data.sizes.flair;
+  if (
+    data.id !== id ||
+    data.version !== 1 ||
+    split + data.sizes.lines !== bytes.length
+  )
+    throw new Error("Unexpected scan data.");
+  [data.flair, data.lines] = await Promise.all([
+    unpack(bytes.subarray(start, split)),
+    unpack(bytes.subarray(split)),
+  ]);
+  signal.throwIfAborted();
+  const coordinates = new Uint16Array(data.lines.buffer);
+  const offsets = [];
+  const extents = [];
+  for (let p = 0; p < coordinates.length;) {
+    offsets.push(p);
+    const n = coordinates[p];
+    const bounds = [999, 0, 999, 0, 999, 0];
+    p += 3;
+    for (let j = 0; j < n; j++) {
+      for (let h = 0; h < 3; h++) {
+        const f = coordinates[p++] / 128;
+        bounds[2 * h] = Math.min(bounds[2 * h], f);
+        bounds[2 * h + 1] = Math.max(bounds[2 * h + 1], f);
+      }
+    }
+    extents.push(...bounds);
+  }
+  if (offsets.length !== data.counts.reduce((a, b) => a + b, 0))
+    throw new Error("Invalid path count.");
+  return { data, coordinates, offsets, extents };
+}
+
+function activateScan(scan) {
+  vol = scan.data;
+  tr = scan.coordinates;
+  starts = scan.offsets;
+  ranges = scan.extents;
+  scanCache.delete(vol.id);
+  scanCache.set(vol.id, scan);
+  if (scanCache.size > 2) scanCache.delete(scanCache.keys().next().value);
+
+  const selected = $("bundle").value || "0";
+  $("bundle").replaceChildren(new Option("All colored bundles", 0));
+  $("key").replaceChildren();
+  BUNDLES.forEach((name, j) => {
+    const i = j + 1;
+    $("bundle").add(
+      new Option(longName(name) + (vol.counts[i] ? "" : " (mask only)"), i),
+    );
+    const el = document.createElement("button");
+    el.innerHTML =
+      '<em style="background:' + rgb(i) + '"></em>' + name.replaceAll("_", " ");
+    el.title = longName(name);
+    el.onclick = () => {
+      $("bundle").value = i;
+      $("bundle").onchange();
+    };
+    $("key").append(el);
+  });
+  $("bundle").value = selected;
+  pos = [96, 96, 106];
+  contrast = 1;
+  ready = true;
+  refreshBundle();
+  render();
+}
+
+async function loadScan() {
+  const id = $("scan").value;
+  scanRequest?.abort();
+  scanRequest = new AbortController();
+  const signal = scanRequest.signal;
+  activeLoads.clear();
+  failedLoads.clear();
   ready = false;
   hideTip();
   voxelCache = null;
-  $("diagnosis").textContent = DIAGNOSES[name];
-  $("loading").hidden = false;
-  $("loading").textContent = "Loading sub-" + name + "…";
-  if (window.embeddedScans) {
-    window.acceptScan(window.embeddedScans[name]);
-    return;
-  }
-  const js = document.createElement("script");
-  js.src = "examples/sub-" + name + ".js";
-  js.onload = () => js.remove();
-  js.onerror = () => {
-    if ($("scan").value === name)
-      $("loading").textContent =
-        "Scan data unavailable. Keep the examples folder beside index.html.";
-  };
-  document.head.append(js);
-}
-window.acceptScan = async (packet) => {
-  if (packet.id !== $("scan").value) return;
-  const expected = ticket;
-  try {
-    const data = {
-      standard: packet.standard,
-      transform: packet.transform,
-      counts: packet.counts,
-      id: packet.id,
-    };
-    for (const key of [
-      "flair",
-      "labels",
-      "dec",
-      "dwi",
-      "b0",
-      "md",
-      "fa",
-      "ad",
-      "rd",
-      "masks",
-      "lines",
-    ]) {
-      data[key] = await unpack(packet[key]);
-      if (expected !== ticket) return;
-    }
-    vol = data;
-    voxelCache = null;
-    tr = new Uint16Array(vol.lines.buffer);
-    starts = [];
-    ranges = [];
-    for (let p = 0; p < tr.length;) {
-      starts.push(p);
-      const n = tr[p],
-        r = [999, 0, 999, 0, 999, 0];
-      p += 3;
-      for (let j = 0; j < n; j++)
-        for (let h = 0; h < 3; h++) {
-          const f = tr[p++] / 128;
-          r[2 * h] = Math.min(r[2 * h], f);
-          r[2 * h + 1] = Math.max(r[2 * h + 1], f);
-        }
-      ranges.push(...r);
-    }
-    if (starts.length !== vol.counts.reduce((a, b) => a + b, 0))
-      throw Error("Invalid path count");
-    const selected = $("bundle").value || "0";
-    $("bundle").replaceChildren(new Option("All colored bundles", 0));
-    $("key").replaceChildren();
-    BUNDLES.forEach((name, j) => {
-      const i = j + 1;
-      $("bundle").add(
-        new Option(longName(name) + (vol.counts[i] ? "" : " (mask only)"), i),
-      );
-      const el = document.createElement("button");
-      el.innerHTML =
-        '<em style="background:' +
-        rgb(i) +
-        '"></em>' +
-        name.replaceAll("_", " ");
-      el.title = longName(name);
-      el.onclick = () => {
-        $("bundle").value = i;
-        $("bundle").onchange();
-      };
-      $("key").append(el);
+  $("diagnosis").textContent = DIAGNOSES[id];
+  const cached = scanCache.get(id);
+  if (cached) {
+    activateScan(cached);
+    updateLoading();
+  } else {
+    await loadAsset("core", "sub-" + id, 0, async (job, signal) => {
+      const scan = await readScan(id, job, signal);
+      activateScan(scan);
+      await afterPaint();
     });
-    $("bundle").value = selected;
-    if (selected !== "0" && !vol.counts[+selected])
-      $("showMask").checked = true;
-    pos = [96, 96, 106];
-    contrast = 1;
-    ready = true;
-    refreshBundle();
-    if (segmented && chosen) $("bundle").onchange();
-    else render();
-    $("loading").hidden = true;
-  } catch (err) {
-    $("loading").textContent = "Could not load the local scan. " + err.message;
-    console.error(err);
   }
-};
+  if (ready && !signal.aborted) showRequestedLayers(true);
+}
+
+function requestLayer(key) {
+  if (!ready || vol[key]) return Promise.resolve(ready);
+  const data = vol;
+  const label =
+    key === "labels"
+      ? "SynthSeg labels"
+      : key.startsWith("mask-")
+        ? "bundle mask"
+        : $("base").selectedOptions[0].text.split(" · ")[0];
+  return loadAsset(key, label, data.sizes[key], async (job, signal) => {
+    const bytes = await downloadAsset(data.id, key, job, signal);
+    const decoded = await unpack(bytes);
+    signal.throwIfAborted();
+    data[key] = decoded;
+    render();
+    await afterPaint();
+  });
+}
+
+function showRequestedLayers(recenter = false) {
+  if (!ready) return;
+  requestLayer($("base").value);
+  if (isOn("master") && isOn("synth")) requestLayer("labels");
+  if (
+    isOn("master") &&
+    isOn("tract") &&
+    segmented &&
+    chosen &&
+    $("showMask").checked
+  )
+    requestBundleMask(recenter);
+}
+
+function requestBundleMask(recenter) {
+  const bundle = chosen;
+  const key = bundleMaskKey(bundle);
+  const signal = scanRequest.signal;
+  const loaded = requestLayer(key);
+  if (recenter)
+    loaded.then((ok) => {
+      if (
+        ok &&
+        !signal.aborted &&
+        segmented &&
+        bundle === chosen &&
+        $("showMask").checked
+      ) {
+        centerBundle(vol[key]);
+        render();
+      }
+    });
+}
+
+function centerBundle(mask) {
+  // Jump to a contained voxel near the centroid of the selected probability mask.
+  const m = vol.transform;
+  let sum = [0, 0, 0],
+    cnt = 0,
+    points = [];
+  for (let x = 0; x < 192; x += 2)
+    for (let y = 0; y < 192; y += 2)
+      for (let z = 0; z < 192; z += 2) {
+        const a = Math.round(m[0] * x + m[1] * y + m[2] * z + m[3]),
+          b = Math.round(m[4] * x + m[5] * y + m[6] * z + m[7]),
+          d = Math.round(m[8] * x + m[9] * y + m[10] * z + m[11]);
+        if (a < 0 || a >= 160 || b < 0 || b >= 160 || d < 0 || d >= 96)
+          continue;
+        const index = (a * 160 + b) * 96 + d;
+        if (mask[index >> 3] & (128 >> (index & 7))) {
+          points.push([x, y, z]);
+          sum[0] += x;
+          sum[1] += y;
+          sum[2] += z;
+          cnt++;
+        }
+      }
+  if (cnt) {
+    let best = Infinity;
+    for (const pt of points) {
+      let dist = 0;
+      for (let r = 0; r < 3; r++) dist += (pt[r] - sum[r] / cnt) ** 2;
+      if (dist < best) {
+        best = dist;
+        pos = pt;
+      }
+    }
+  }
+}
 
 function bind() {
   for (const s of scans) $("scan").add(new Option("sub-" + s, s));
@@ -819,6 +1035,7 @@ function bind() {
           0,
           191,
         );
+        requestLayer("labels");
         slices();
       }
       drag = null;
@@ -829,6 +1046,7 @@ function bind() {
     $(id).onclick = () => {
       toggle(id, !isOn(id));
       if (id !== "master" && isOn(id)) toggle("master", true);
+      showRequestedLayers();
       slices();
     };
   $("cross").onclick = () => {
@@ -840,6 +1058,7 @@ function bind() {
   };
   $("base").onchange = () => {
     contrast = 1;
+    showRequestedLayers();
     slices();
   };
   for (const id of ["opacity", "anatomy"])
@@ -855,6 +1074,7 @@ function bind() {
       toggle("master", true);
       toggle("tract", true);
       refreshBundle();
+      showRequestedLayers();
       render();
     };
   $("bundle").onchange = () => {
@@ -863,44 +1083,14 @@ function bind() {
       $("showMask").checked = true;
       toggle("master", true);
       toggle("tract", true);
-      // Jump to a contained voxel near the centroid of the selected probability mask.
-      const m = vol.transform,
-        bit = 128 >> ((chosen - 1) % 8),
-        byte = (chosen - 1) >> 3;
-      let sum = [0, 0, 0],
-        cnt = 0,
-        points = [];
-      for (let x = 0; x < 192; x += 2)
-        for (let y = 0; y < 192; y += 2)
-          for (let z = 0; z < 192; z += 2) {
-            const a = Math.round(m[0] * x + m[1] * y + m[2] * z + m[3]),
-              b = Math.round(m[4] * x + m[5] * y + m[6] * z + m[7]),
-              d = Math.round(m[8] * x + m[9] * y + m[10] * z + m[11]);
-            if (a < 0 || a >= 160 || b < 0 || b >= 160 || d < 0 || d >= 96)
-              continue;
-            if (vol.masks[((a * 160 + b) * 96 + d) * 9 + byte] & bit) {
-              points.push([x, y, z]);
-              sum[0] += x;
-              sum[1] += y;
-              sum[2] += z;
-              cnt++;
-            }
-          }
-      if (cnt) {
-        let best = Infinity;
-        for (const pt of points) {
-          let dist = 0;
-          for (let r = 0; r < 3; r++) dist += (pt[r] - sum[r] / cnt) ** 2;
-          if (dist < best) {
-            best = dist;
-            pos = pt;
-          }
-        }
-      }
     }
+    showRequestedLayers(true);
     render();
   };
-  $("showMask").onchange = slices;
+  $("showMask").onchange = () => {
+    showRequestedLayers();
+    slices();
+  };
   document.querySelectorAll("[data-camera]").forEach(
     (b) =>
       (b.onclick = () => {

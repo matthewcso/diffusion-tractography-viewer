@@ -1,3 +1,4 @@
 * text=auto eol=lf
 *.png binary
 docs/examples/*.js -diff -text
+docs/examples/**/*.bin binary

@@ -1,12 +1,33 @@
 """Headless regression check for the local static viewer."""
 
 from pathlib import Path
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
 import os
+
 from playwright.sync_api import sync_playwright
+
+
+class StaticHandler(SimpleHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
 
 root = Path(__file__).resolve().parents[1]
 check = root / "results/intermediate"
 check.mkdir(exist_ok=True, parents=True)
+url = os.environ.get("VIEWER_URL")
+if not url:
+    local_html = os.environ.get("VIEWER_HTML")
+    if local_html:
+        url = Path(local_html).resolve().as_uri()
+    else:
+        server = ThreadingHTTPServer(
+            ("127.0.0.1", 0), partial(StaticHandler, directory=str(root / "docs"))
+        )
+        Thread(target=server.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{server.server_port}/"
 with sync_playwright() as p:
     b = p.chromium.launch(
         executable_path=os.environ.get("CHROMIUM_PATH"), headless=True
@@ -16,12 +37,11 @@ with sync_playwright() as p:
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.on("console", lambda m: print(m.text[:170]) if m.type == "error" else None)
     page.set_default_timeout(90000)
-    page.goto(
-        os.environ.get("VIEWER_URL")
-        or Path(os.environ.get("VIEWER_HTML", root / "docs/index.html"))
-        .resolve()
-        .as_uri()
+    requests = []
+    page.on(
+        "request", lambda r: requests.append(r.url) if "/examples/" in r.url else None
     )
+    page.goto(url)
 
     def awaitload(name):
         page.wait_for_function(
@@ -67,6 +87,9 @@ with sync_playwright() as p:
         assert not tip.is_visible()
 
     awaitload("05")
+    assert page.evaluate("!vol.labels && !vol[bundleMaskKey(15)] && !vol.fa")
+    if not url.startswith("file:"):
+        assert [u.split("/examples/")[1] for u in requests] == ["sub-05/core.bin"]
     assert page.locator("#length").input_value() == "65"
     assert page.locator("#segmented").get_attribute("aria-pressed") == "true"
     assert "Open-source" in page.locator("body").inner_text()
@@ -79,6 +102,9 @@ with sync_playwright() as p:
     original = img("three")
     initial = img("ax")
     page.locator("#synth").click()
+    awaitload("05")
+    if not url.startswith("file:"):
+        assert [u.rsplit("/", 1)[1] for u in requests] == ["core.bin", "labels.bin"]
     assert initial != img("ax") and original == img("three")
     dual = img("ax")
     page.locator("#tract").click()
@@ -100,6 +126,8 @@ with sync_playwright() as p:
     page.locator("#segmented").click()
     assert img("three") == original
     page.select_option("#bundle", "15")
+    awaitload("05")
+    assert page.evaluate("vol[bundleMaskKey(15)].length===160*160*96/8")
     snap("bundle")
     assert page.locator("#showMask").is_checked()
     for case in ["02", "03", "06", "15", "05"]:
@@ -115,9 +143,7 @@ with sync_playwright() as p:
                 "15": "Healthy control",
             }[case]
         )
-        assert page.evaluate(
-            "vol.counts[15]>0 && vol.flair.length===192**3 && vol.masks.length===160*160*96*9"
-        )
+        assert page.evaluate("vol.counts[15]>0 && vol.flair.length===192**3")
         print(
             case,
             page.evaluate(
@@ -130,6 +156,7 @@ with sync_playwright() as p:
         hover(3)
         page.locator("#tract").click()
         page.select_option("#base", "dec")
+        awaitload(case)
         snap("dec" + case)
         page.locator("#synth").click()
         page.locator("#segmented").click()
@@ -139,6 +166,7 @@ with sync_playwright() as p:
     digests = []
     for base in ["flair", "fa", "dec", "dwi", "md", "rd", "b0", "ad"]:
         page.select_option("#base", base)
+        awaitload("05")
         digests.append(img("ax"))
     assert len(set(digests)) == 8
     for plane in ["axial", "coronal", "sagittal", "multi_row", "three", "multi_3d"]:
