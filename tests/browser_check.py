@@ -15,15 +15,19 @@ with sync_playwright() as p:
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.on("console", lambda m: print(m.text[:170]) if m.type == "error" else None)
+    page.set_default_timeout(90000)
     page.goto(
-        Path(os.environ.get("VIEWER_HTML", root / "docs/index.html")).resolve().as_uri()
+        os.environ.get("VIEWER_URL")
+        or Path(os.environ.get("VIEWER_HTML", root / "docs/index.html"))
+        .resolve()
+        .as_uri()
     )
 
     def awaitload(name):
         page.wait_for_function(
             "id=>window.document.querySelector('#loading').hidden && document.querySelector('#scan').value===id && vol.id===id",
             arg=name,
-            timeout=15000,
+            timeout=90000,
         )
         page.evaluate(
             "()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(1))))"
@@ -35,7 +39,41 @@ with sync_playwright() as p:
     def snap(k):
         page.screenshot(path=check / (k + ".png"))
 
+    def hover(mode):
+        awaitload(page.locator("#scan").input_value())
+        x, y, name = page.evaluate(
+            """mode=>{
+          const c=document.getElementById(mode===3?'three':views[mode]),
+            r=c.getBoundingClientRect(), w=Math.min(r.width,r.height),
+            ox=r.left+(r.width-w)/2, oy=r.top+(r.height-w)/2
+          for(let y=Math.ceil(oy+w*.32);y<oy+w*.7;y++)
+            for(let x=Math.ceil(ox+w*.3);x<ox+w*.7;x++){
+              let u=(x-ox)*c.width/w,v=(y-oy)*c.width/w;
+              if(u%1<.1||u%1>.9||v%1<.1||v%1>.9)continue
+              const id=picks[mode][Math.floor(v)*c.width+Math.floor(u)]
+              if(id)return [x,y,longName(BUNDLES[id-1])]
+            }
+          }""",
+            mode,
+        )
+        page.mouse.move(x, y)
+        tip = page.locator("#tractTip")
+        assert tip.is_visible() and tip.inner_text() == name, [
+            mode,
+            name,
+            tip.text_content(),
+        ]
+        page.mouse.move(1, 1)
+        assert not tip.is_visible()
+
     awaitload("05")
+    assert page.locator("#length").input_value() == "65"
+    assert page.locator("#segmented").get_attribute("aria-pressed") == "true"
+    assert "Open-source" in page.locator("body").inner_text()
+    assert page.evaluate("""BUNDLES.every((b,i)=>!b.endsWith('_right') ||
+        rgb(i+1)===rgb(BUNDLES.indexOf(b.replace('_right','_left'))+1))""")
+    for mode in range(4):
+        hover(mode)
     snap("default")
     assert page.locator("#opacity").input_value() in ("0.4", ".4")
     original = img("three")
@@ -46,15 +84,37 @@ with sync_playwright() as p:
     page.locator("#tract").click()
     assert dual != img("ax")
     page.locator("#tract").click()
-    page.locator("#segmented").click()
-    assert img("three") != original
     snap("dual")
+    page.locator("#standard").click()
+    tracts = img("three")
+    ax_rgb = img("ax")
+    assert tracts != original and ax_rgb != dual
+    page.locator("#voxel").click()
+    voxels = img("three")
+    assert voxels not in [tracts, original] and img("ax") not in [ax_rgb, dual]
+    assert page.evaluate("voxelCache.active.length>1000 && voxelCache.cut===65")
+    snap("voxel")
+    page.locator("#length").press("ArrowRight")
+    assert img("three") != voxels and page.evaluate("voxelCache.cut===70")
+    page.locator("#length").press("ArrowLeft")
+    page.locator("#segmented").click()
+    assert img("three") == original
     page.select_option("#bundle", "15")
     snap("bundle")
     assert page.locator("#showMask").is_checked()
     for case in ["02", "03", "06", "15", "05"]:
         page.select_option("#scan", case)
         awaitload(case)
+        assert (
+            page.locator("#diagnosis").inner_text()
+            == {
+                "02": "Glioma · WHO grade II",
+                "03": "Meningioma · WHO grade I",
+                "05": "Healthy control",
+                "06": "Diffuse large B-cell lymphoma",
+                "15": "Healthy control",
+            }[case]
+        )
         assert page.evaluate(
             "vol.counts[15]>0 && vol.flair.length===192**3 && vol.masks.length===160*160*96*9"
         )
@@ -66,6 +126,8 @@ with sync_playwright() as p:
             flush=True,
         )
         page.locator("#reset").click()
+        assert page.evaluate("segmented && !voxelMode && $('length').value==='65'")
+        hover(3)
         page.locator("#tract").click()
         page.select_option("#base", "dec")
         snap("dec" + case)

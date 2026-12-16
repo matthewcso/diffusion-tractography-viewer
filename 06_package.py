@@ -30,7 +30,16 @@ def resample(im, order):
     )
 
 
-F = resample(fl, 1)
+# The registered FLAIR derivative retains the acquisition voxel grid and
+# supplies the transform to diffusion space. Sample the original intensities.
+raw = nb.load(next((root / f"sub-{case}/ses-01/anat").glob("*_FLAIR.nii.gz")))
+assert raw.shape == fl.shape and nb.aff2axcodes(raw.affine) == nb.aff2axcodes(fl.affine)
+orig = raw.get_fdata(dtype="f4")
+registered = fl.get_fdata(dtype="f4")
+inside = registered > np.percentile(registered, 97) * 0.1
+assert np.corrcoef(orig[inside][::7], registered[inside][::7])[0, 1] > 0.8
+F = resample(nb.Nifti1Image(orig, fl.affine), 1)
+del orig, registered, inside
 L = resample(seg, 0).astype("u1")
 assert 0 < np.count_nonzero(L) < 3000000
 assert np.isin(np.unique(L), json.loads(Path("docs/lut.json").read_text())["I"]).all()
@@ -64,7 +73,7 @@ for k, n, mx in [
     ("rd", "RD_mm2_per_s", 0.002),
 ]:
     a = nb.load(out / (n + ".nii.gz")).get_fdata(dtype="f4")
-    a[~mask] = 0
+    # Keep the original field of view for b0 and mean DWI.
     pkg[k] = encoded(norm(a, mx or np.percentile(a[mask], 99.2) * 1.08))
 fa = ref.get_fdata(dtype="f4")
 V = np.load(out / "v.npy")

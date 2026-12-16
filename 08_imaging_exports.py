@@ -24,8 +24,14 @@ def export(case):
         ("*FLAIR_.nii.gz", "FLAIR", 1),
     ]:
         f = nb.load(next(anatomy.glob(pattern)))
+        source = (
+            nb.load(next((root / f"sub-{case}/ses-01/anat").glob("*_FLAIR.nii.gz")))
+            if name == "FLAIR"
+            else f
+        )
+        assert source.shape == f.shape
         a = ndi.affine_transform(
-            f.get_fdata(dtype="f4"),
+            source.get_fdata(dtype="f4"),
             np.linalg.inv(f.affine) @ im.affine,
             output_shape=im.shape,
             order=order,
@@ -46,6 +52,28 @@ def export(case):
         n = int(idx[i])
         paths.append(p[i + 1 : i + 1 + 3 * n].reshape(n, 3))
         i += 3 * n + 1
+    # Full-resolution tract orientation image at the default 65 mm cutoff.
+    # Tangent outer products are invariant to reversing a streamline.
+    axes = nb.load(next(anatomy.glob("*FLAIR_.nii.gz"))).affine[:3, :3]
+    R = (axes / np.linalg.norm(axes, axis=0)).T @ im.affine[:3, :3] / 1.5
+    moments = np.zeros((*im.shape, 6), dtype="f4")
+    for start in range(0, len(paths), 2000):
+        lines = [s for s in paths[start : start + 2000] if (len(s) - 1) * 0.75 >= 65]
+        if not lines:
+            continue
+        q = np.concatenate([s[:-1] for s in lines])
+        t = np.concatenate([s[1:] for s in lines]) - q
+        ind = tuple(np.rint(q + 0.5 * t).astype(int).T)
+        x, y, z = (t @ R.T / 0.75).T
+        np.add.at(moments, ind, np.stack([x * x, y * y, z * z, x * y, x * z, y * z], 1))
+    hit = moments[..., :3].sum(-1) > 0
+    T = moments[hit][:, [[0, 3, 4], [3, 1, 5], [4, 5, 2]]]
+    vals, vecs = np.linalg.eigh(T)
+    rgb = np.zeros((*im.shape, 3), "u1")
+    gain = np.clip(vals[:, 2] / vals.sum(1), 0, 1)
+    rgb[hit] = np.rint(255 * np.abs(vecs[:, :, 2]) * gain[:, None]).astype("u1")
+    packed = rgb.view([("R", "u1"), ("G", "u1"), ("B", "u1")]).reshape(im.shape)
+    nb.save(nb.Nifti1Image(packed, im.affine), dest / "RGB_voxel_65mm.nii.gz")
     labels = np.load(out / "streamline_labels.npy")
     h = TrkFile.create_empty_header()
     h["dimensions"] = im.shape

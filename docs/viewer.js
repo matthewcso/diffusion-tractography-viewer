@@ -23,11 +23,71 @@ async function unpack(str) {
     .pipeThrough(new DecompressionStream("gzip"));
   return new Uint8Array(await new Response(out).arrayBuffer());
 }
+// Keep the picking buffer in the same pixel grid as the depth-tested renderer.
+const picks = [0, 1, 2, 3].map(
+  (i) => new Uint8Array(i === 3 ? 800 * 800 : 576 * 576),
+);
+function hideTip() {
+  $("tractTip").hidden = true;
+}
+function hoverBundle(e, mode) {
+  const tip = $("tractTip");
+  if (
+    !ready ||
+    !segmented ||
+    e.buttons ||
+    (mode !== 3 &&
+      (!isOn("master") || !isOn("tract") || +$("opacity").value === 0))
+  )
+    return hideTip();
+  const c = e.currentTarget,
+    rect = c.getBoundingClientRect(),
+    size = Math.min(rect.width, rect.height);
+  const x =
+    ((e.clientX - rect.left - (rect.width - size) / 2) * c.width) / size;
+  const y =
+    ((e.clientY - rect.top - (rect.height - size) / 2) * c.height) / size;
+  if (x < 0 || y < 0 || x >= c.width || y >= c.height) return hideTip();
+  const map = picks[mode],
+    radius = Math.ceil((c.width / size) * 2);
+  let id = 0,
+    best = Infinity;
+  for (
+    let yy = Math.max(0, Math.floor(y) - radius);
+    yy <= Math.min(c.height - 1, Math.floor(y) + radius);
+    yy++
+  )
+    for (
+      let xx = Math.max(0, Math.floor(x) - radius);
+      xx <= Math.min(c.width - 1, Math.floor(x) + radius);
+      xx++
+    ) {
+      const lab = map[yy * c.width + xx],
+        dist = (xx + 0.5 - x) ** 2 + (yy + 0.5 - y) ** 2;
+      if (lab && dist < best) {
+        id = lab;
+        best = dist;
+      }
+    }
+  if (!id) return hideTip();
+  tip.textContent = longName(BUNDLES[id - 1]);
+  tip.style.setProperty("--bundle", rgb(id));
+  tip.hidden = false;
+  tip.style.left =
+    Math.max(6, Math.min(innerWidth - tip.offsetWidth - 8, e.clientX + 14)) +
+    "px";
+  tip.style.top =
+    (e.clientY + tip.offsetHeight + 24 > innerHeight
+      ? e.clientY - tip.offsetHeight - 12
+      : e.clientY + 16) + "px";
+}
 function paths(image, mode, quick = false) {
   const w = image.width,
     data = image.data,
     zbuf = new Float32Array(w * w);
   zbuf.fill(-500);
+  const hit = picks[mode];
+  hit.fill(0);
   const a = az * rad,
     b = el * rad,
     sa = Math.sin(a),
@@ -101,6 +161,7 @@ function paths(image, mode, quick = false) {
             let ix = p + q * w + (l & 1) + (l >= 2 ? w : 0);
             if (zbuf[ix] >= depth) continue;
             zbuf[ix] = depth;
+            if (segmented) hit[ix] = lab;
             let c = ix * 4,
               br = (l === 0 ? 1.13 : l === 3 ? 0.72 : 0.96) * light;
             data[c] = br * cr;
@@ -122,11 +183,136 @@ function paths(image, mode, quick = false) {
       ? "Drag to rotate · Scroll to zoom"
       : "No matching paths · Try a shorter length or select the mask";
 }
+// A voxel represents an axis, not a signed vector. Form the second moment
+// of unit tangents before computing the principal direction, so reverse paths agree.
+let voxelCache = null;
+function buildVoxelField() {
+  const cut = +$("length").value;
+  if (voxelCache?.cut === cut && voxelCache.id === vol.id) return;
+  const side = 128,
+    lookup = new Uint32Array(side ** 3),
+    active = [];
+  const moments = new Float32Array(6 * side ** 3);
+  for (let i = 0; i < vol.standard; i++) {
+    const off = starts[i],
+      n = tr[off];
+    if (tr[off + 1] * 0.75 < cut) continue;
+    let h = off + 3;
+    for (let j = 1; j < n; j++, h += 3) {
+      const x = tr[h] / 128,
+        y = tr[h + 1] / 128,
+        z = tr[h + 2] / 128;
+      let dx = tr[h + 3] / 128 - x,
+        dy = tr[h + 4] / 128 - y,
+        dz = tr[h + 5] / 128 - z;
+      const len = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      if (len < 0.001) continue;
+      const samples = Math.ceil(len / 0.65),
+        weight = 1 / (len * samples);
+      for (let t = 0; t < samples; t++) {
+        const f = (t + 0.5) / samples;
+        const a = Math.floor((x + 0.5 + dx * f) / 1.5),
+          b = Math.floor((y + 0.5 + dy * f) / 1.5),
+          c = Math.floor((z + 0.5 + dz * f) / 1.5);
+        if (a < 0 || a >= 128 || b < 0 || b >= 128 || c < 0 || c >= 128)
+          continue;
+        const key = (a * 128 + b) * 128 + c;
+        if (!lookup[key]) {
+          active.push(key);
+          lookup[key] = active.length;
+        }
+        const r = 6 * (lookup[key] - 1);
+        moments[r] += dx * dx * weight;
+        moments[r + 1] += dy * dy * weight;
+        moments[r + 2] += dz * dz * weight;
+        moments[r + 3] += dx * dy * weight;
+        moments[r + 4] += dx * dz * weight;
+        moments[r + 5] += dy * dz * weight;
+      }
+    }
+  }
+  const rgb = new Uint8ClampedArray(3 * side ** 3);
+  for (let i = 0; i < active.length; i++) {
+    const o = i * 6,
+      a = moments[o],
+      b = moments[o + 1],
+      c = moments[o + 2],
+      d = moments[o + 3],
+      e = moments[o + 4],
+      f = moments[o + 5];
+    let x = a >= b && a >= c ? 1 : 0,
+      y = !x && b >= c ? 1 : 0,
+      z = 1 - x - y;
+    for (let step = 0; step < 12; step++) {
+      const X = a * x + d * y + e * z,
+        Y = d * x + b * y + f * z,
+        Z = e * x + f * y + c * z;
+      const q = 1 / Math.max(1e-10, Math.sqrt(X * X + Y * Y + Z * Z));
+      x = X * q;
+      y = Y * q;
+      z = Z * q;
+    }
+    const gain =
+      (255 *
+        (x * x * a +
+          y * y * b +
+          z * z * c +
+          2 * (x * y * d + x * z * e + y * z * f))) /
+      (a + b + c);
+    const k = 3 * active[i];
+    rgb[k] = Math.abs(x) * gain;
+    rgb[k + 1] = Math.abs(y) * gain;
+    rgb[k + 2] = Math.abs(z) * gain;
+  }
+  voxelCache = { id: vol.id, cut, rgb, active };
+}
+function drawVoxelCloud(img) {
+  buildVoxelField();
+  picks[3].fill(0);
+  const { rgb, active } = voxelCache,
+    w = img.width,
+    data = img.data;
+  const zbuf = new Float32Array(w * w);
+  zbuf.fill(-500);
+  const ca = Math.cos(az * rad),
+    sa = Math.sin(az * rad),
+    cb = Math.cos(el * rad),
+    sb = Math.sin(el * rad);
+  const scale = (w / 192) * zoom,
+    half = 0.75 * scale;
+  for (const k of active) {
+    const x = (k >> 14) * 1.5 + 0.25 - 96,
+      y = ((k >> 7) & 127) * 1.5 + 0.25 - 96,
+      z = (k & 127) * 1.5 + 0.25 - 98;
+    const u = w * 0.5 + scale * (-ca * x - sa * y),
+      v = w * 0.5 - scale * (sa * sb * x - ca * sb * y + cb * z),
+      depth = -sa * cb * x + ca * cb * y + sb * z;
+    const x1 = Math.min(w - 1, Math.floor(u + half)),
+      y1 = Math.min(w - 1, Math.floor(v + half));
+    const x0 = Math.max(0, Math.ceil(u - half)),
+      y0 = Math.max(0, Math.ceil(v - half));
+    const lum = clamp(0.76 + depth * 0.004, 0.45, 1.05);
+    for (let py = y0; py <= y1; py++)
+      for (let px = x0; px <= x1; px++) {
+        const i = py * w + px;
+        if (zbuf[i] >= depth) continue;
+        zbuf[i] = depth;
+        const light = lum * (px === x1 || py === y1 ? 0.83 : 1);
+        data[4 * i] = rgb[3 * k] * light;
+        data[4 * i + 1] = rgb[3 * k + 1] * light;
+        data[4 * i + 2] = rgb[3 * k + 2] * light;
+      }
+  }
+  $("modelHint").textContent = active.length
+    ? "Dominant direction · Drag to rotate"
+    : "No voxels at this minimum length";
+}
 function draw3(quick = false) {
   let ctx = canvas.getContext("2d"),
     im = ctx.createImageData(800, 800);
   new Uint32Array(im.data.buffer).fill(0xff080502);
-  paths(im, 3, quick);
+  if (voxelMode) drawVoxelCloud(im);
+  else paths(im, 3, quick);
   ctx.putImageData(im, 0, 0);
   $("angle").textContent =
     (Math.round(((az % 360) + 360) % 360) % 360) +
@@ -135,7 +321,8 @@ function draw3(quick = false) {
     "°";
 }
 let ready = false,
-  segmented = false,
+  segmented = true,
+  voxelMode = false,
   chosen = 0,
   handle = 0,
   view = "multi_3d",
@@ -150,7 +337,9 @@ for (let i = 0; i < LUT.I.length; i++)
     rgb: [LUT.R[i], LUT.G[i], LUT.B[i]],
   };
 for (let i = 1; i <= 72; i++) {
-  const h = (i * 137.508) % 360;
+  const sameSide =
+    BUNDLES.indexOf(BUNDLES[i - 1].replace(/_right$/, "_left")) + 1;
+  const h = (sameSide * 137.508) % 360;
   palette.push(
     [0, 4, 2].map((t) => {
       const k = (t + h / 30) % 12;
@@ -202,6 +391,19 @@ const regions = {
 };
 function longName(n) {
   let [stem, ...rest] = n.split("_");
+  if (stem === "CC" && rest.length) {
+    const part = [
+      "",
+      "Rostrum",
+      "Genu",
+      "Rostral body",
+      "Anterior midbody",
+      "Posterior midbody",
+      "Isthmus",
+      "Splenium",
+    ][+rest[0]];
+    return "Corpus callosum · " + part + " (CC " + rest[0] + ")";
+  }
   return [tractNames[stem] || stem, ...rest.map((t) => regions[t] || t)].join(
     " · ",
   );
@@ -210,9 +412,15 @@ function refreshBundle() {
   chosen = Number($("bundle").value);
   $("bundleBox").hidden = !segmented;
   $("legend").hidden = segmented;
-  $("standard").classList.toggle("active", !segmented);
+  hideTip();
+  $("standard").classList.toggle("active", !segmented && !voxelMode);
+  $("voxel").classList.toggle("active", voxelMode);
+  $("voxel").setAttribute("aria-pressed", String(voxelMode));
+  $("tractStyle").textContent = voxelMode
+    ? "Dominant direction · 1.5 mm voxels"
+    : "Streamlines · 6 mm slab";
   $("segmented").classList.toggle("active", segmented);
-  $("standard").setAttribute("aria-pressed", String(!segmented));
+  $("standard").setAttribute("aria-pressed", String(!segmented && !voxelMode));
   $("segmented").setAttribute("aria-pressed", String(segmented));
   $("maskLabel").hidden = !chosen;
   $("key").hidden = !!chosen;
@@ -222,7 +430,9 @@ function refreshBundle() {
     ? chosen
       ? BUNDLES[chosen - 1].replaceAll("_", " ")
       : "Tract segmentation"
-    : "3D tracts";
+    : voxelMode
+      ? "RGB voxel"
+      : "RGB tracts";
   $("bundle").title = chosen
     ? longName(BUNDLES[chosen - 1])
     : "All labeled streamlines";
@@ -257,6 +467,7 @@ function drawSlice(i) {
     base = $("base").value,
     arr = vol[base],
     m = vol.transform;
+  picks[i].fill(0);
   const q = pos.slice(),
     alpha = isOn("master") && isOn("synth") ? +$("anatomy").value : 0;
   const fiber = isOn("master") && isOn("tract") ? +$("opacity").value : 0;
@@ -309,6 +520,19 @@ function drawSlice(i) {
           b += (clr[2] - b) * fiber;
         }
       }
+      if (voxelMode && fiber) {
+        const index =
+            ((Math.floor((x + 0.5) / 1.5) * 128 + Math.floor((y + 0.5) / 1.5)) *
+              128 +
+              Math.floor((z + 0.5) / 1.5)) *
+            3,
+          field = voxelCache.rgb;
+        if (field[index] || field[index + 1] || field[index + 2]) {
+          r += fiber * (field[index] - r);
+          g += fiber * (field[index + 1] - g);
+          b += fiber * (field[index + 2] - b);
+        }
+      }
       data[p] = r;
       data[p + 1] = g;
       data[p + 2] = b;
@@ -317,7 +541,7 @@ function drawSlice(i) {
   }
   small.putImageData(img, 0, 0);
   ctx.drawImage(scratch, 0, 0, 576, 576);
-  if (fiber > 0) {
+  if (fiber > 0 && !voxelMode) {
     const big = ctx.getImageData(0, 0, 576, 576),
       d = big.data,
       orig = d.slice();
@@ -345,7 +569,9 @@ function drawSlice(i) {
   }
 }
 function slices() {
+  hideTip();
   if (!ready) return;
+  if (voxelMode) buildVoxelField();
   for (let i = 0; i < 3; i++) {
     if (!$(views[i]).parentNode.hidden) drawSlice(i);
     $(cols[i]).textContent = pos[i] + 1 + " / 192";
@@ -397,7 +623,7 @@ function reset() {
   az = 55;
   el = 15;
   zoom = contrast = 1;
-  $("length").value = 30;
+  $("length").value = 65;
   $("base").value = "flair";
   $("opacity").value = 0.4;
   $("anatomy").value = 0.3;
@@ -406,7 +632,8 @@ function reset() {
   toggle("master", true);
   toggle("tract", true);
   toggle("synth", false);
-  segmented = false;
+  segmented = true;
+  voxelMode = false;
   $("bundle").value = "0";
   refreshBundle();
   setLayout("multi_3d");
@@ -415,6 +642,9 @@ function loadScan() {
   const name = $("scan").value;
   ticket++;
   ready = false;
+  hideTip();
+  voxelCache = null;
+  $("diagnosis").textContent = DIAGNOSES[name];
   $("loading").hidden = false;
   $("loading").textContent = "Loading sub-" + name + "…";
   if (window.embeddedScans) {
@@ -458,6 +688,7 @@ window.acceptScan = async (packet) => {
       if (expected !== ticket) return;
     }
     vol = data;
+    voxelCache = null;
     tr = new Uint16Array(vol.lines.buffer);
     starts = [];
     ranges = [];
@@ -514,8 +745,15 @@ window.acceptScan = async (packet) => {
 };
 
 function bind() {
-  for (const s of scans) $("scan").add(new Option("ds004910  /  sub-" + s, s));
+  for (const s of scans) $("scan").add(new Option("sub-" + s, s));
   $("scan").onchange = loadScan;
+  [...views, "three"].forEach((id, mode) => {
+    const elm = $(id);
+    elm.addEventListener("pointermove", (e) => hoverBundle(e, mode));
+    for (const evt of ["pointerleave", "pointerdown", "wheel", "pointercancel"])
+      elm.addEventListener(evt, hideTip);
+  });
+  window.addEventListener("scroll", hideTip, true);
   document
     .querySelectorAll("[data-plane]")
     .forEach((el) => (el.onclick = () => setLayout(el.dataset.plane)));
@@ -610,16 +848,15 @@ function bind() {
       handle = requestAnimationFrame(slices);
     };
   $("length").oninput = render;
-  $("standard").onclick = () => {
-    segmented = false;
-    refreshBundle();
-    render();
-  };
-  $("segmented").onclick = () => {
-    segmented = true;
-    refreshBundle();
-    render();
-  };
+  for (const key of ["standard", "segmented", "voxel"])
+    $(key).onclick = () => {
+      segmented = key === "segmented";
+      voxelMode = key === "voxel";
+      toggle("master", true);
+      toggle("tract", true);
+      refreshBundle();
+      render();
+    };
   $("bundle").onchange = () => {
     refreshBundle();
     if (chosen) {
@@ -704,6 +941,7 @@ function bind() {
   };
   for (const id of ["viewerTab", "methodsTab"])
     $(id).onclick = () => {
+      hideTip();
       $("viewerTab").classList.toggle("active", id === "viewerTab");
       $("methodsTab").classList.toggle("active", id === "methodsTab");
       $("app").hidden = id === "methodsTab";

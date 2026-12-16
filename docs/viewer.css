@@ -311,7 +311,7 @@ body {
 /* Main Workspace Grid: Canvas + Right Overlays Panel */
 .workspace-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 310px;
+  grid-template-columns: minmax(0, 1fr) 354px;
   gap: 14px;
   align-items: stretch;
 }
@@ -849,6 +849,123 @@ a {
     gap: 5px;
   }
   .viewer-footer {
+    font-size: 11px;
+  }
+}
+
+#scan {
+  min-width: 108px;
+  width: 120px;
+}
+.diagnosis {
+  display: grid;
+  gap: 2px;
+  margin-left: 8px;
+  max-width: 240px;
+}
+.diagnosis a {
+  color: var(--text-dim);
+  font: 600 10px var(--sans);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  text-decoration: none;
+  width: max-content;
+}
+.diagnosis a:hover,
+.header-subtitle a:hover {
+  text-decoration: underline;
+}
+.diagnosis strong {
+  font: 600 13px var(--sans);
+  line-height: 1.15;
+}
+.header-subtitle a {
+  text-decoration: none;
+}
+#tractTip {
+  position: fixed;
+  z-index: 100;
+  pointer-events: none;
+  max-width: min(325px, 88vw);
+  padding: 8px 12px;
+  border: 1px solid #61768a;
+  border-left: 4px solid var(--bundle);
+  border-radius: 6px;
+  background: #0c141ff5;
+  box-shadow: 0 2px 13px #0008;
+  color: #fff;
+  font: 600 13px/1.35 var(--sans);
+}
+.segmented {
+  display: grid;
+  grid-template-columns: 1.6fr 1fr 1fr;
+  gap: 2px;
+}
+.segmented button {
+  font-size: 12px;
+  padding: 7px 1px;
+  line-height: 1.2;
+}
+.segmented button.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: #a5e6ff;
+}
+#key {
+  max-height: 74px;
+}
+#bundleBox,
+#legend {
+  margin-bottom: 4px;
+}
+#bundleBox {
+  min-width: 0;
+}
+#bundle {
+  min-width: 0;
+  width: 100%;
+}
+#legend {
+  justify-content: space-around;
+}
+@media (max-width: 1200px) {
+  .view-bar {
+    justify-content: flex-start;
+    gap: 8px;
+  }
+  .diagnosis {
+    max-width: 165px;
+  }
+  .view-bar .pill-btn {
+    padding: 6px 7px;
+  }
+  .view-bar-group {
+    gap: 4px;
+  }
+}
+@media (max-width: 999px) {
+  .header-subtitle {
+    display: block;
+  }
+  .overlays-panel > .overlay-list {
+    grid-column: 2;
+    grid-row: 2/5;
+  }
+  .overlays-panel > .group {
+    grid-column: 1;
+  }
+}
+@media (max-width: 640px) {
+  .header-subtitle {
+    font-size: 11px;
+  }
+  .diagnosis {
+    max-width: 155px;
+  }
+  .diagnosis strong {
+    font-size: 12px;
+  }
+  .segmented button {
     font-size: 11px;
   }
 }

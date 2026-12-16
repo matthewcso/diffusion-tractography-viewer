@@ -131,3 +131,11 @@ const BUNDLES = [
   "ST_OCC_left",
   "ST_OCC_right",
 ];
+// Group only, from the linked OpenNeuro participants.tsv snapshot.
+const DIAGNOSES = {
+  "02": "Glioma · WHO grade II",
+  "03": "Meningioma · WHO grade I",
+  "05": "Healthy control",
+  "06": "Diffuse large B-cell lymphoma",
+  15: "Healthy control",
+};

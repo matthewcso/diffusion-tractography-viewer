@@ -18,8 +18,14 @@
         <div class="header-center">
           <h1>Diffusion MRI &amp; tractography</h1>
           <p class="header-subtitle">
-            FLAIR &nbsp; / &nbsp; Diffusion tensors &nbsp; / &nbsp; SynthSeg
-            anatomy &nbsp; / &nbsp; TractSeg bundles
+            Open-source MRI data ·
+            <a
+              href="https://openneuro.org/datasets/ds004910/versions/1.0.1"
+              target="_blank"
+              rel="noopener"
+              >OpenNeuro ds004910</a
+            >
+            · CC0
           </p>
         </div>
         <div class="header-right">
@@ -41,7 +47,16 @@
         <div class="view-bar">
           <div class="view-bar-group">
             <label for="scan" class="bar-label">Scan</label
-            ><select id="scan" class="scan-select"></select>
+            ><select id="scan" class="scan-select"></select
+            ><span class="diagnosis"
+              ><a
+                href="https://s3.amazonaws.com/openneuro.org/ds004910/participants.tsv?versionId=c78hPl9OCISGfsELifI95x_CR0LZmrMA"
+                target="_blank"
+                rel="noopener"
+                title="Open the source participant table"
+                >Diagnosis</a
+              ><strong id="diagnosis" aria-live="polite"></strong
+            ></span>
           </div>
           <div class="view-bar-group" id="plane-buttons">
             <span class="bar-label">View</span>
@@ -158,7 +173,8 @@
                   height="800"
                   aria-label="Rotatable tractogram"
                 ></canvas
-                ><b id="modelTitle">3D tracts</b><output id="angle"></output
+                ><b id="modelTitle">Tract segmentation</b
+                ><output id="angle"></output
                 ><span id="modelHint">Drag to rotate · Scroll to zoom</span>
               </section>
             </div>
@@ -168,6 +184,7 @@
                 >Click to locate · Drag or scroll to change slice</span
               >
             </div>
+            <div id="tractTip" role="tooltip" hidden></div>
             <div id="loading" role="status">Loading scan…</div>
           </div>
           <aside class="overlays-panel">
@@ -213,7 +230,7 @@
                     /></svg
                   ><span
                     ><span class="overlay-name">Tractography</span
-                    ><span class="overlay-meta"
+                    ><span class="overlay-meta" id="tractStyle"
                       >Streamlines · 6 mm slab</span
                     ></span
                   ></span
@@ -229,6 +246,40 @@
                 value=".4"
                 id="opacity"
               />
+              <div
+                class="segmented"
+                role="group"
+                aria-label="Tractography display"
+              >
+                <button id="segmented" class="active" aria-pressed="true">
+                  Tract segmentation
+                </button>
+                <button id="standard" aria-pressed="false">RGB tracts</button>
+                <button id="voxel" aria-pressed="false">RGB voxel</button>
+              </div>
+              <label for="length"
+                >Minimum length <output id="lengthVal">65 mm</output></label
+              ><input
+                id="length"
+                type="range"
+                min="30"
+                max="140"
+                step="5"
+                value="65"
+              />
+              <div id="legend">
+                <span><em></em>Left–right</span><span><em></em>Front–back</span
+                ><span><em></em>Up–down</span>
+              </div>
+              <div id="bundleBox" hidden>
+                <label for="bundle">TractSeg bundle <em id="swatch"></em></label
+                ><select class="scan-select" id="bundle"></select
+                ><label id="maskLabel"
+                  ><input type="checkbox" id="showMask" />Show selected bundle
+                  mask</label
+                >
+                <div id="key"></div>
+              </div>
               <button
                 class="overlay-row"
                 id="synth"
@@ -264,38 +315,11 @@
             </div>
             <div class="group">
               <h2 class="panel-title">3D view</h2>
-              <div class="segmented">
-                <button id="standard" class="active">Standard</button
-                ><button id="segmented">Tract segmentation</button>
-              </div>
-              <div id="legend">
-                <span><em></em>Left–right</span><span><em></em>Front–back</span
-                ><span><em></em>Up–down</span>
-              </div>
-              <div id="bundleBox" hidden>
-                <label for="bundle">TractSeg bundle <em id="swatch"></em></label
-                ><select class="scan-select" id="bundle"></select
-                ><label id="maskLabel"
-                  ><input type="checkbox" id="showMask" />Show selected bundle
-                  mask</label
-                >
-                <div id="key"></div>
-              </div>
               <div class="presets">
                 <button data-camera="0,0">Anterior</button
                 ><button data-camera="90,0">Left</button
                 ><button data-camera="180,90">Superior</button>
               </div>
-              <label for="length"
-                >Minimum length <output id="lengthVal">30 mm</output></label
-              ><input
-                id="length"
-                type="range"
-                min="30"
-                max="140"
-                step="5"
-                value="30"
-              />
             </div>
             <div class="group" id="sliders">
               <h2 class="panel-title">Slice position</h2>
@@ -304,7 +328,7 @@
         </div>
         <div class="note">
           OpenNeuro · ds004910 · Session 01<span
-            >Research visualization only</span
+            >Open-source data · CC0 · Research visualization only</span
           >
         </div>
       </div>
@@ -316,8 +340,14 @@
             >OpenNeuro ds004910</a
           >, session 01. Wu and colleagues acquired the scans on a 3 T Philips
           system and provided the corrected diffusion volumes, brain masks,
-          registered FLAIR and SynthSeg labels. The collection includes clinical
-          cases and healthy volunteers.
+          registered FLAIR geometry and
+          <a href="https://github.com/BBillot/SynthSeg">SynthSeg</a> labels. The
+          viewer uses the original, unstripped FLAIR intensities with the
+          anonymization applied by the dataset authors. Diagnoses come from the
+          <a
+            href="https://s3.amazonaws.com/openneuro.org/ds004910/participants.tsv?versionId=c78hPl9OCISGfsELifI95x_CR0LZmrMA"
+            >published participant table</a
+          >. The collection includes clinical cases and healthy volunteers.
         </p>
         <h3>Image layers</h3>
         <p>
@@ -335,21 +365,25 @@
           Right and left markers follow radiological convention. Slide or drag
           vertically to browse slices.
         </p>
-        <h3>Standard and segmented tracts</h3>
+        <h3>Tractography modes</h3>
         <p>
           Deterministic tracking follows a smoothed single-tensor field, with
           0.75 mm steps and a 30° turn limit. The tensor fit uses the baseline
-          and diffusion weights through 1,600 s/mm². Standard colors encode
-          direction. The segmentation view assigns one color to each displayed
-          bundle. Choose a bundle to isolate its paths and inspect its predicted
-          voxel mask.
+          and diffusion weights through 1,600 s/mm². RGB tracts colors each
+          segment by its local direction. RGB voxel combines directions from
+          streamlines meeting the length filter in each 1.5 mm cell and shows
+          the dominant axis. Red indicates left–right, green anterior–posterior
+          and blue superior–inferior. The two sides of a tract share a color in
+          segmentation mode. Hover over any visible segmented path in 3D or on a
+          slice to read its name and side. Choose a bundle to isolate its paths
+          and inspect its predicted voxel mask.
         </p>
         <p>
           The pretrained
           <a href="https://github.com/MIC-DKFZ/TractSeg">TractSeg</a> network
           ran offline on a Qualcomm Hexagon NPU in three orientations. Inputs
           were up to three peaks estimated by multi-shell spherical
-          deconvolution. A displayed path needs at least 60% of its samples in
+          deconvolution. A segmented path needs at least 60% of its samples in
           the assigned mask. Paths can cross overlapping masks. The color
           indicates the selected assignment, not a verified anatomical
           connection. Unassigned paths are omitted from segmented views.

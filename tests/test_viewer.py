@@ -106,3 +106,11 @@ def test_local_maps(case):
     assert nb.load(base / "TractSeg_72.nii.gz").shape == (160, 160, 96, 72)
     assert read("FA").max() <= 1.00001
     assert (read("SynthSeg") > 0).sum() > 100000
+    color = nb.load(base / "RGB_voxel_65mm.nii.gz")
+    assert color.shape == (160, 160, 96) and color.get_data_dtype().names == (
+        "R",
+        "G",
+        "B",
+    )
+    assert np.allclose(color.affine, nb.load(base / "FLAIR.nii.gz").affine)
+    assert all(np.count_nonzero(np.asarray(color.dataobj)[ch]) > 10000 for ch in "RGB")
