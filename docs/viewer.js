@@ -158,7 +158,7 @@ function paths(image, mode, quick = false) {
             let ix = p + q * w + (l & 1) + (l >= 2 ? w : 0);
             if (zbuf[ix] >= depth) continue;
             zbuf[ix] = depth;
-            if (segmented) hit[ix] = lab;
+            if (lab) hit[ix] = lab;
             let c = ix * 4,
               br = (l === 0 ? 1.13 : l === 3 ? 0.72 : 0.96) * light;
             data[c] = br * cr;
@@ -322,6 +322,7 @@ let ready = false,
   voxelMode = false,
   chosen = 0,
   handle = 0,
+  activePlane = 2,
   view = "multi_3d",
   contrast = 1;
 const scans = ["05", "02", "03", "06", "15"],
@@ -569,6 +570,39 @@ function drawSlice(i) {
     ctx.stroke();
   }
 }
+function tractAtCrosshair() {
+  const order = [activePlane, 0, 1, 2],
+    seen = new Set();
+  for (const i of order) {
+    if (seen.has(i)) continue;
+    seen.add(i);
+    if ($(views[i]).parentNode.hidden) continue;
+    const u = i === 0 ? 1 : 0,
+      v = i === 2 ? 1 : 2,
+      x = Math.round((191.5 - pos[u]) * 3),
+      y = Math.round((191.5 - pos[v]) * 3),
+      map = picks[i],
+      radius = 2;
+    let best = 0,
+      bestDist = Infinity;
+    for (let yy = Math.max(0, y - radius); yy <= Math.min(575, y + radius); yy++)
+      for (
+        let xx = Math.max(0, x - radius);
+        xx <= Math.min(575, x + radius);
+        xx++
+      ) {
+        const label = map[yy * 576 + xx];
+        if (!label) continue;
+        const dist = (xx - x) ** 2 + (yy - y) ** 2;
+        if (dist < bestDist) {
+          best = label;
+          bestDist = dist;
+        }
+      }
+    if (best) return best;
+  }
+  return 0;
+}
 function slices() {
   hideTip();
   if (!ready) return;
@@ -583,9 +617,20 @@ function slices() {
   const image = vol[$("base").value]
     ? $("base").selectedOptions[0].text.split(" · ")[0]
     : "FLAIR";
-  $("region").textContent = vol.labels
-    ? (lab ? lmap[lab].name : "Outside labeled anatomy") + "  ·  " + image
-    : image;
+  const tractShown =
+    isOn("master") &&
+    isOn("tract") &&
+    +$("opacity").value > 0 &&
+    !voxelMode &&
+    [0, 1, 2].some((i) => !$(views[i]).parentNode.hidden);
+  const tract = tractShown ? tractAtCrosshair() : 0;
+  const parts = [];
+  if (vol.labels)
+    parts.push(lab ? lmap[lab].name : "Outside labeled anatomy");
+  if (tractShown)
+    parts.push(tract ? longName(BUNDLES[tract - 1]) : "No labeled tract");
+  parts.push(image);
+  $("region").textContent = parts.join("  ·  ");
   $("opVal").value = Math.round(100 * $("opacity").value) + "%";
   $("anVal").value = Math.round(100 * $("anatomy").value) + "%";
   $("opacity").disabled = !isOn("tract") || !isOn("master");
@@ -601,8 +646,13 @@ function render() {
     slices();
   });
 }
+const mobileQuery = matchMedia("(max-width: 640px)");
+const defaultLayout = () => (mobileQuery.matches ? "axial" : "multi_3d");
 function setLayout(name) {
   view = name;
+  if (name === "sagittal") activePlane = 0;
+  else if (name === "coronal") activePlane = 1;
+  else if (name === "axial") activePlane = 2;
   $("stage").className = name;
   for (const p of $("stage").children)
     p.hidden = !(
@@ -639,7 +689,8 @@ function reset() {
   voxelMode = false;
   $("bundle").value = "0";
   refreshBundle();
-  setLayout("multi_3d");
+  activePlane = 2;
+  setLayout(defaultLayout());
 }
 // Keep current and recently viewed scans decoded so switching back is fast.
 const scanCache = new Map();
@@ -988,11 +1039,13 @@ function bind() {
       '">';
     $("sliders").append(r);
     $("r" + i).oninput = (e) => {
+      activePlane = i;
       pos[i] = +e.target.value;
       slices();
     };
     c.onwheel = (e) => {
       e.preventDefault();
+      activePlane = i;
       pos[i] = clamp(pos[i] + Math.sign(e.deltaY), 0, 191);
       slices();
     };
@@ -1000,6 +1053,7 @@ function bind() {
     c.oncontextmenu = (e) => e.preventDefault();
     c.onpointerdown = (e) => {
       c.setPointerCapture(e.pointerId);
+      activePlane = i;
       drag = {
         x: e.clientX,
         y: e.clientY,
@@ -1138,6 +1192,10 @@ function bind() {
       $("methods").hidden = id !== "methodsTab";
       window.scrollTo(0, 0);
     };
+  mobileQuery.addEventListener("change", () => {
+    if (view === "multi_3d" || view === "axial") setLayout(defaultLayout());
+  });
+  setLayout(defaultLayout());
   loadScan();
 }
 bind();

@@ -87,6 +87,11 @@ with sync_playwright() as p:
         assert not tip.is_visible()
 
     awaitload("05")
+    assert page.locator("#stage").get_attribute("class") == "multi_3d"
+    assert (
+        page.locator('[data-plane="multi_3d"]').get_attribute("aria-pressed")
+        == "true"
+    )
     assert page.evaluate("!vol.labels && !vol[bundleMaskKey(15)] && !vol.fa")
     if not url.startswith("file:"):
         assert [u.split("/examples/")[1] for u in requests] == ["sub-05/core.bin"]
@@ -176,6 +181,39 @@ with sync_playwright() as p:
             "multi_3d": 4,
         }.get(plane, 1)
     page.locator("#reset").click()
+    target = page.evaluate("""() => {
+      const z = pos[2], map = picks[2], labels = vol.labels;
+      for (let y = 72; y < 132; y++)
+        for (let x = 60; x < 150; x++) {
+          const px = Math.round((191.5 - x) * 3),
+            py = Math.round((191.5 - y) * 3),
+            label = map[py * 576 + px],
+            k = (x * 192 + y) * 192 + z;
+          if (label && labels?.[k])
+            return {
+              x,
+              y,
+              region: lmap[labels[k]].name,
+              tract: longName(BUNDLES[label - 1]),
+            };
+        }
+    }""")
+    assert target
+    point = page.evaluate("""({x, y}) => {
+      const r = document.getElementById('ax').getBoundingClientRect(),
+        s = Math.min(r.width, r.height);
+      return {
+        x: r.width / 2 + (95.5 - x) * s / 192,
+        y: r.height / 2 + (95.5 - y) * s / 192,
+      };
+    }""", target)
+    page.locator("#ax").click(position=point)
+    assert page.evaluate("[pos[0], pos[1]]") == [target["x"], target["y"]]
+    readout = page.locator("#region").inner_text()
+    assert target["region"] in readout and target["tract"] in readout, [
+        target,
+        readout,
+    ]
     page.locator("#three").hover()
     page.mouse.down()
     page.mouse.move(500, 350, steps=4)
@@ -190,5 +228,27 @@ with sync_playwright() as p:
     page.set_viewport_size({"width": 320, "height": 844})
     assert page.evaluate("document.body.scrollWidth<=innerWidth")
     assert not errors, errors
+    mobile = b.new_page(viewport={"width": 390, "height": 844})
+    mobile.set_default_timeout(90000)
+    mobile_errors = []
+    mobile.on("pageerror", lambda e: mobile_errors.append(str(e)))
+    mobile.goto(url)
+    mobile.wait_for_function(
+        "()=>document.querySelector('#loading').hidden && vol.id==='05'"
+    )
+    assert mobile.locator("#stage").get_attribute("class") == "axial"
+    assert (
+        mobile.locator('[data-plane="axial"]').get_attribute("aria-pressed")
+        == "true"
+    )
+    visible = mobile.locator("#stage section:visible")
+    assert visible.count() == 1 and visible.first.get_attribute("id") == "axial"
+    mobile.locator('[data-plane="multi_3d"]').click()
+    assert mobile.locator("#stage").get_attribute("class") == "multi_3d"
+    mobile.locator("#reset").click()
+    assert mobile.locator("#stage").get_attribute("class") == "axial"
+    assert mobile.evaluate("document.body.scrollWidth<=innerWidth")
+    assert not mobile_errors, mobile_errors
+    mobile.close()
     print("Viewer checks passed")
     b.close()

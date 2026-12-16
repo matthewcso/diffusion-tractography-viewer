@@ -18,7 +18,7 @@ To run a local copy, serve the `docs` directory with `python -m http.server 8000
 
 ## Explore a scan
 
-Choose a scan and view in the top bar. Click a location to move the other planes and identify the anatomical region. Scroll or drag vertically to change slices. Right-drag adjusts brightness. Drag the tractogram to rotate it and scroll to zoom.
+Choose a scan and view in the top bar. Click a location to move the other planes and identify the anatomical region and tract at the crosshairs. Scroll or drag vertically to change slices. Right-drag adjusts brightness. Drag the tractogram to rotate it and scroll to zoom. On phones the default view is Axial; larger screens default to MPR + 3D.
 
 - **Image** switches among FLAIR, mean DWI at b = 800, b0, direction-encoded color FA, FA, MD, AD and RD. These are display images. Quantitative maps are retained locally.
 - **Tractography** and **SynthSeg** have independent visibility and opacity. The default is 40% tract opacity. Enable SynthSeg to add anatomical labels at 30% opacity.
