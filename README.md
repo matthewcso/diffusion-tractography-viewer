@@ -8,7 +8,7 @@ The tract segmentation was performed by [TractSeg](https://github.com/MIC-DKFZ/T
 
 Otherwise, the remainder of this demo and README was created by an AI coding tool (GPT 6.3 Astra) and may contain errors.
 
-![Simultaneous SynthSeg and segmented fiber overlays](docs/preview.png)
+![Diffusion MRI and segmented fibers in four viewports](docs/preview.png)
 
 ## Open the viewer
 
@@ -18,11 +18,11 @@ To run a local copy, serve the `docs` directory with `python -m http.server 8000
 
 ## Explore a scan
 
-Choose a scan and view in the top bar. Click a location to move the other planes and identify the anatomical region and tract at the crosshairs. Scroll or drag vertically to change slices. Right-drag adjusts brightness. Drag the tractogram to rotate it and scroll to zoom. On phones the default view is Axial; larger screens default to MPR + 3D.
+Choose a scan and layout in the top bar. All screen sizes open in the four-pane MPR + 3D layout. Click a location to synchronize the crosshairs across planes. Scroll or drag vertically to change slices. Right-drag or use Window/Level to adjust contrast and brightness. Drag the tractogram to rotate it and scroll to zoom. Double-click or double-tap a viewport to maximize or restore it. Pinch to zoom on touch screens.
 
-- **Image** switches among FLAIR, mean DWI at b = 800, b0, direction-encoded color FA, FA, MD, AD and RD. These are display images. Quantitative maps are retained locally.
-- **Tractography** and **SynthSeg** have independent visibility and opacity. The default is 40% tract opacity. Enable SynthSeg to add anatomical labels at 30% opacity.
-- **Tract segmentation** starts selected, with a minimum length of 65 mm. Hover over a path on a slice or in 3D to see the bundle name and side. Left and right counterparts share a color. Select a bundle, or search by tract name or abbreviation (for example Corticospinal or CC), to isolate its paths and center the slices on its mask. “Mask only” means no sampled path has that assignment.
+- **Series** switches among FLAIR, mean DWI at b = 800, b0, direction-encoded color FA, FA, MD, AD and RD. These are display images. Quantitative maps are retained locally.
+- **Tractography** and **SynthSeg** each start at 40% opacity. Enabling either layer disables the other slice overlay. The tractogram remains available in its 3D pane.
+- **Tract segmentation** starts selected, with a minimum length of 65 mm. Hover over a path on a slice or in 3D to see the bundle name and side. Left and right counterparts share a color. Select a bundle, or search by tract name or abbreviation (for example Corticospinal or CC), to isolate its paths and center the slices on its mask.
 - **RGB tracts** colors each segment by direction. Red indicates left–right, green anterior–posterior and blue superior–inferior.
 - **RGB voxel** combines the directions of all sampled paths passing through each 1.5 mm cell. Its color shows the dominant axis and its brightness reflects directional agreement. Changing the minimum length updates both the slice overlays and the 3D view in all three modes.
 
@@ -40,7 +40,7 @@ The visual design and anatomical color table are adapted from the supplied FLAIR
 2. Stage 02 estimates up to three peaks using a custom regularized multi-shell spherical deconvolution with even harmonic degrees through 4. All 36 diffusion-weighted volumes contribute. The peak vectors are represented in RAS physical axes on the LAS diffusion grid.
 3. Stage 03 exports the [TractSeg 2.10](https://github.com/MIC-DKFZ/TractSeg) deep-supervision U-Net with [official pretrained weights](https://zenodo.org/records/3518348). Stage 04 runs 144 × 144 slices along all three axes using ONNX Runtime QNN and the Hexagon HTP backend. It averages the sigmoid probabilities and thresholds at 0.5. The code checks the runtime profile for CPU fallback. See [execution evidence](docs/inference.json). A PyTorch reference slice checks numerical agreement only. SynthSeg was supplied by the dataset, and tensor fitting, peak generation and tracking use the CPU.
 4. TractSeg predicts 72 overlapping masks. A separate display rule assigns the bundle covering the largest fraction of a streamline, requiring at least 60% coverage. Commissural assignments require a midline crossing. Specific callosal subdivisions take precedence over the aggregate label. RGB tracts and RGB voxel use the same sample of 12,000 paths per scan. Segmentation adds extra paths to improve visibility of small bundles. Sampling uses seed 382.
-5. RGB voxel estimates the principal axis of the local streamline tangents by summing their outer products. This gives identical results for forward and reverse directions. The largest eigenvalue divided by the trace controls brightness. Color FA uses the diffusion tensor directly and remains available in the Image menu.
+5. RGB voxel estimates the principal axis of the local streamline tangents by summing their outer products. This gives identical results for forward and reverse directions. The largest eigenvalue divided by the trace controls brightness. Color FA uses the diffusion tensor directly and remains available in the Series rail.
 
 **Research use only.** Crossing fibers, pathology, partial coverage and registration error can affect predictions. A colored path is an estimate, and a missing path does not establish anatomical absence. This adaptation has no clinical validation.
 

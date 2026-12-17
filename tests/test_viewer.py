@@ -2,7 +2,7 @@
 
 from pathlib import Path
 import json, gzip, struct
-from utils.viewer_assets import ASSETS, MASKS, read_core
+from utils.viewer_assets import ASSETS, MASKS, PREVIEW_ASSET, PREVIEW_MAPS, read_core
 import numpy as np, pytest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,6 +49,15 @@ def test_data(case):
             else 160 * 160 * 96 * (3 if k == "dec" else 1)
         )
         assert x.max() > 0
+    preview = np.frombuffer(
+        gzip.decompress((folder / f"{PREVIEW_ASSET}.bin").read_bytes()), dtype="u1"
+    )
+    sizes = [64**2 * (3 if name == "dec" else 1) for name in PREVIEW_MAPS]
+    frames = np.split(preview, np.cumsum(sizes)[:-1])
+    assert len(preview) == sum(sizes) and all(frame.max() > 0 for frame in frames)
+    axis = 191 - 3 * np.arange(64)
+    x, y = np.meshgrid(axis, axis)
+    assert np.array_equal(frames[0], get("flair").reshape((192,) * 3)[x, y, 96].ravel())
     assert set(np.unique(get("labels"))) <= set(
         json.loads((DOCS / "lut.json").read_text())["I"]
     )

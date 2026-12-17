@@ -11,6 +11,6 @@ Keep numbered processing stages at the root, shared Python logic under `utils/`,
 
 ## Viewer changes
 
-- Update the cache-busting query strings in `docs/index.html` when changing `docs/viewer.js` or `docs/viewer.css`.
+- Update the cache-busting query strings in `docs/index.html` when changing viewer JavaScript or CSS. The deployment allowlist and `06_offline.py` must include both MedView Core assets alongside the local viewer adapter.
 - Run `pytest` after changing packaging, viewer data, or tests.
 - Run `python tests/browser_check.py` after changing the viewer. Use `VIEWER_URL` to check the hosted GitHub Pages copy and `VIEWER_HTML` to check the offline build.

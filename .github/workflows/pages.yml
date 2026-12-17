@@ -8,6 +8,8 @@ on:
       - docs/viewer.css
       - docs/viewer.js
       - docs/metadata.js
+      - docs/medview-core.css
+      - docs/medview-core.js
       - docs/examples/**
       - utils/viewer_assets.py
       - .github/workflows/pages.yml
@@ -32,17 +34,18 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p _site/examples
-          for file in index.html viewer.css viewer.js metadata.js; do
+          for file in index.html medview-core.css viewer.css metadata.js medview-core.js viewer.js; do
             test -s "docs/$file" && test ! -L "docs/$file" || exit 1
             cp "docs/$file" "_site/$file"
           done
           node --check _site/viewer.js
           node --check _site/metadata.js
+          node --check _site/medview-core.js
           python - <<'PY'
           from pathlib import Path
           from shutil import copyfile
 
-          from utils.viewer_assets import ASSETS, CASES, read_core
+          from utils.viewer_assets import ASSETS, CASES, PREVIEW_ASSET, read_core
 
           for case in CASES:
               source = Path("docs/examples") / f"sub-{case}"
@@ -50,10 +53,10 @@ jobs:
               target.mkdir()
               meta, _ = read_core(source / "core.bin")
               assert meta["id"] == case and meta["version"] == 1
-              for name in ("core", *ASSETS):
+              for name in ("core", *ASSETS, PREVIEW_ASSET):
                   asset = source / (name + ".bin")
                   assert asset.is_file() and not asset.is_symlink()
-                  if name != "core":
+                  if name in ASSETS:
                       assert asset.stat().st_size == meta["sizes"][name]
                   copyfile(asset, target / asset.name)
           PY

@@ -1,12 +1,16 @@
-"""Headless regression check for the local static viewer."""
+"""Exercise the served and standalone diffusion viewer in Chromium."""
 
-from pathlib import Path
+import gzip
+import json
+import os
+import struct
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from threading import Thread
-import os
+from urllib.parse import urlsplit
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 
 class StaticHandler(SimpleHTTPRequestHandler):
@@ -14,292 +18,465 @@ class StaticHandler(SimpleHTTPRequestHandler):
         pass
 
 
-root = Path(__file__).resolve().parents[1]
-check = root / "results/intermediate"
-check.mkdir(exist_ok=True, parents=True)
-url = os.environ.get("VIEWER_URL")
-if not url:
-    local_html = os.environ.get("VIEWER_HTML")
-    if local_html:
-        url = Path(local_html).resolve().as_uri()
-    else:
-        server = ThreadingHTTPServer(
-            ("127.0.0.1", 0), partial(StaticHandler, directory=str(root / "docs"))
-        )
-        Thread(target=server.serve_forever, daemon=True).start()
-        url = f"http://127.0.0.1:{server.server_port}/"
-with sync_playwright() as p:
-    b = p.chromium.launch(
-        executable_path=os.environ.get("CHROMIUM_PATH"), headless=True
-    )
-    page = b.new_page(viewport={"width": 1440, "height": 950})
-    errors = []
-    page.on("pageerror", lambda e: errors.append(str(e)))
-    page.on("console", lambda m: print(m.text[:170]) if m.type == "error" else None)
-    page.set_default_timeout(90000)
-    requests = []
-    page.on(
-        "request", lambda r: requests.append(r.url) if "/examples/" in r.url else None
-    )
-    page.goto(url)
+ROOT = Path(__file__).resolve().parents[1]
+VIEWPORTS = [(1440, 900), (960, 780), (768, 1024), (390, 844)]
+MENUS = {
+    "layout": "layout-btn",
+    "wl": "wl-caret",
+    "annot": "annot-caret",
+    "reset": "reset-caret",
+    "patient": "patient-btn",
+}
+SERIES = {
+    "flair": "FLAIR",
+    "dec": "Color FA",
+    "dwi": "DWI",
+    "b0": "b0",
+    "fa": "FA",
+    "md": "MD",
+    "ad": "AD",
+    "rd": "RD",
+}
 
-    def awaitload(name):
+
+def await_scan(page, case="05"):
+    expect(page.locator("#mv-loading")).to_be_hidden(timeout=90_000)
+    expect(page.locator("#mv-metrics-status")).to_have_text(
+        f"sub-{case}", timeout=90_000
+    )
+    page.evaluate(
+        "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
+    )
+
+
+def viewport_hash(page, selector):
+    return page.locator(selector).evaluate(
+        "canvas => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(canvas.toDataURL()))))"
+    )
+
+
+def coords(page):
+    return [page.locator("#" + name).inner_text() for name in ("ns", "nc", "na")]
+
+
+def voxel(page):
+    return tuple(int(label.split("/")[0]) - 1 for label in coords(page))
+
+
+def open_menu(page, name):
+    page.locator("#mv-" + MENUS[name]).click()
+    menu = page.locator(f"#mv-{name}-menu")
+    expect(menu).to_be_visible()
+    return menu
+
+
+def choose_layout(page, layout):
+    open_menu(page, "layout").locator(f'[data-layout="{layout}"]').click()
+
+
+def select_scan(page, case):
+    open_menu(page, "patient").get_by_role(
+        "button", name=f"sub-{case}", exact=False
+    ).click()
+    await_scan(page, case)
+
+
+def center(locator):
+    box = locator.bounding_box()
+    return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+
+
+def drag(page, locator, dx, dy, button="left"):
+    x, y = center(locator)
+    page.mouse.move(x, y)
+    page.mouse.down(button=button)
+    page.mouse.move(x + dx, y + dy, steps=6)
+    page.mouse.up(button=button)
+
+
+def check_layout(page, width, height, screenshots):
+    await_scan(page)
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+    expect(page.locator("#mv-tool-crosshairs")).to_have_attribute(
+        "aria-pressed", "true"
+    )
+    expect(page.locator("#mv-stage")).to_have_class("mv-stage layout-multi_3d")
+    expect(page.locator(".mv-pane:visible")).to_have_count(4)
+    panes = page.locator(".mv-pane").evaluate_all(
+        """nodes => nodes.map(n => {
+            const r = n.getBoundingClientRect(); return [r.left, r.top, r.width, r.height];
+        })"""
+    )
+    assert panes[0][0] == panes[2][0] < panes[1][0] == panes[3][0], panes
+    assert panes[0][1] == panes[1][1] < panes[2][1] == panes[3][1], panes
+    assert all(p[2] > 70 and p[3] > 70 for p in panes), panes
+    assert page.locator(".mv-topbar").evaluate(
+        """top => {
+            const [a, b, c] = [...top.children].map(n => n.getBoundingClientRect());
+            const overlap = (r, s) => r.left < s.right - 1 && s.left < r.right - 1
+                && r.top < s.bottom - 1 && s.top < r.bottom - 1;
+            return a.left < c.left && !overlap(a, b) && !overlap(b, c) && !overlap(a, c);
+        }"""
+    )
+    expect(page.locator("#mv-methodology-btn")).to_contain_text("Methodology")
+    assert page.locator("#mv-methodology-btn").evaluate(
+        "el => getComputedStyle(el).backgroundColor === 'rgb(234, 179, 8)'"
+    )
+    assert page.locator(".mv-pane").evaluate_all(
+        """panes => panes.every(p => {
+            const a = p.querySelector('.mv-hud-tl').getBoundingClientRect();
+            const b = p.querySelector('.mv-hud-tr').getBoundingClientRect();
+            return a.right <= b.left + 1;
+        })"""
+    )
+    if width in (960, 390):
+        for name in MENUS:
+            menu = open_menu(page, name)
+            assert menu.evaluate(
+                """m => {
+                    const b = m.getBoundingClientRect();
+                    return getComputedStyle(m).position === "fixed"
+                        && b.left >= 7 && b.right <= innerWidth - 7
+                        && b.top >= 7 && b.bottom <= innerHeight - 7;
+                }"""
+            ), name
+            if name == "wl":
+                assert "CT Lung" not in menu.inner_text()
+                assert "High Contrast" in menu.inner_text()
+            if name == "layout":
+                page.screenshot(path=screenshots / f"layout-{width}.png")
+            page.keyboard.press("Escape")
+            expect(menu).to_be_hidden()
+    for name in ("left", "right"):
+        rail = page.locator(f"#mv-{name}-rail")
+        stage = page.locator("#mv-stage").bounding_box()
+        page.locator(f"#mv-{name}-collapse").click()
+        assert "collapsed" in rail.get_attribute("class").split()
+        axis, maximum = ("height", 37) if width <= 768 else ("width", 36)
         page.wait_for_function(
-            "id=>window.document.querySelector('#loading').hidden && document.querySelector('#scan').value===id && vol.id===id",
-            arg=name,
-            timeout=90000,
+            "([id, axis, max]) => document.querySelector(id).getBoundingClientRect()[axis] <= max",
+            arg=[f"#mv-{name}-rail", axis, maximum],
         )
-        page.evaluate(
-            "()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(1))))"
+        if width > 768:
+            assert page.locator("#mv-stage").bounding_box()["width"] > stage["width"]
+        rail.click(position={"x": 6, "y": 6})
+        assert "collapsed" not in rail.get_attribute("class").split()
+        page.wait_for_function(
+            "([id, axis, max]) => document.querySelector(id).getBoundingClientRect()[axis] > max + 20",
+            arg=[f"#mv-{name}-rail", axis, maximum],
         )
-
-    def img(k):
-        return page.locator("#" + k).screenshot()
-
-    def snap(k):
-        page.screenshot(path=check / (k + ".png"))
-
-    def hover(mode):
-        awaitload(page.locator("#scan").input_value())
-        x, y, name = page.evaluate(
-            """mode=>{
-          const c=document.getElementById(mode===3?'three':views[mode]),
-            r=c.getBoundingClientRect(), w=Math.min(r.width,r.height),
-            ox=r.left+(r.width-w)/2, oy=r.top+(r.height-w)/2
-          for(let y=Math.ceil(oy+w*.32);y<oy+w*.7;y++)
-            for(let x=Math.ceil(ox+w*.3);x<ox+w*.7;x++){
-              let u=(x-ox)*c.width/w,v=(y-oy)*c.width/w;
-              if(u%1<.1||u%1>.9||v%1<.1||v%1>.9)continue
-              const id=picks[mode][Math.floor(v)*c.width+Math.floor(u)]
-              if(id)return [x,y,longName(BUNDLES[id-1])]
-            }
-          }""",
-            mode,
-        )
-        page.mouse.move(x, y)
-        tip = page.locator("#tractTip")
-        assert tip.is_visible() and tip.inner_text() == name, [
-            mode,
-            name,
-            tip.text_content(),
-        ]
-        page.mouse.move(1, 1)
-        assert not tip.is_visible()
-
-    awaitload("05")
-    assert page.locator("#stage").get_attribute("class") == "multi_3d"
-    assert (
-        page.locator('[data-plane="multi_3d"]').get_attribute("aria-pressed")
-        == "true"
-    )
-    assert page.evaluate("!vol.labels && !vol[bundleMaskKey(15)] && !vol.fa")
-    if not url.startswith("file:"):
-        assert [u.split("/examples/")[1] for u in requests] == ["sub-05/core.bin"]
-    assert page.locator("#length").input_value() == "65"
-    assert page.locator("#segmented").get_attribute("aria-pressed") == "true"
-    assert "Open-source" in page.locator("body").inner_text()
-    assert page.evaluate("""BUNDLES.every((b,i)=>!b.endsWith('_right') ||
-        rgb(i+1)===rgb(BUNDLES.indexOf(b.replace('_right','_left'))+1))""")
-    for mode in range(4):
-        hover(mode)
-    snap("default")
-    assert page.locator("#opacity").input_value() in ("0.4", ".4")
-    original = img("three")
-    initial = img("ax")
-    page.locator("#synth").click()
-    awaitload("05")
-    if not url.startswith("file:"):
-        assert [u.rsplit("/", 1)[1] for u in requests] == ["core.bin", "labels.bin"]
-    assert initial != img("ax") and original == img("three")
-    dual = img("ax")
-    page.locator("#tract").click()
-    assert dual != img("ax")
-    page.locator("#tract").click()
-    snap("dual")
-    page.locator("#standard").click()
-    tracts = img("three")
-    ax_rgb = img("ax")
-    assert tracts != original and ax_rgb != dual
-    page.locator("#voxel").click()
-    voxels = img("three")
-    assert voxels not in [tracts, original] and img("ax") not in [ax_rgb, dual]
-    assert page.evaluate("voxelCache.active.length>1000 && voxelCache.cut===65")
-    snap("voxel")
-    page.locator("#length").press("ArrowRight")
-    assert img("three") != voxels and page.evaluate("voxelCache.cut===70")
-    page.locator("#length").press("ArrowLeft")
-    page.locator("#segmented").click()
-    assert img("three") == original
-
-    def bundle_filter():
-        return page.evaluate("""() => ({
-          buttons: [...document.querySelectorAll('#key button')]
-            .filter(b => !b.hidden).map(b => b.textContent.trim()),
-          options: [...document.querySelectorAll('#bundle option')]
-            .filter(o => !o.hidden && o.value !== '0')
-            .map(o => Number(o.value)),
-          status: document.querySelector('#bundleResults').textContent,
-        })""")
-
-    search = page.locator("#bundleSearch")
-    search.fill("CoRtIcOsPiNaL")
-    assert bundle_filter() == {
-        "buttons": ["CST left", "CST right"],
-        "options": [15, 16],
-        "status": "2 matching tracts",
-    }
-    search.fill("CC")
-    cc = bundle_filter()
-    assert cc["buttons"] == [
-        "CC 1",
-        "CC 2",
-        "CC 3",
-        "CC 4",
-        "CC 5",
-        "CC 6",
-        "CC 7",
-        "CC",
-    ]
-    assert len(cc["options"]) == 8 and cc["status"] == "8 matching tracts"
-    search.fill("cc1")
-    assert bundle_filter() == {
-        "buttons": ["CC 1"],
-        "options": [6],
-        "status": "1 matching tract",
-    }
-    search.fill("no such tract")
-    assert bundle_filter() == {
-        "buttons": [],
-        "options": [],
-        "status": "No matching tracts",
-    }
-    search.fill("")
-    assert len(bundle_filter()["buttons"]) == 72 and bundle_filter()["status"] == ""
-    search.fill("Corticospinal")
-    page.locator("#key button:visible").nth(1).click()
-    awaitload("05")
-    assert page.evaluate("chosen===16 && $('showMask').checked")
-    search.fill("")
-    assert page.locator("#key").is_hidden()
-    page.select_option("#bundle", "15")
-    awaitload("05")
-    assert page.evaluate("vol[bundleMaskKey(15)].length===160*160*96/8")
-    snap("bundle")
-    assert page.locator("#showMask").is_checked()
-    for case in ["02", "03", "06", "15", "05"]:
-        page.select_option("#scan", case)
-        awaitload(case)
-        assert (
-            page.locator("#diagnosis").inner_text()
-            == {
-                "02": "Glioma · WHO grade II",
-                "03": "Meningioma · WHO grade I",
-                "05": "Healthy control",
-                "06": "Diffuse large B-cell lymphoma",
-                "15": "Healthy control",
-            }[case]
-        )
-        assert page.evaluate("vol.counts[15]>0 && vol.flair.length===192**3")
-        print(
-            case,
-            page.evaluate(
-                "[vol.id, starts.length,vol.counts[15], document.querySelector('#region').textContent]"
-            ),
-            flush=True,
-        )
-        page.locator("#reset").click()
-        assert page.evaluate("segmented && !voxelMode && $('length').value==='65'")
-        hover(3)
-        page.locator("#tract").click()
-        page.select_option("#base", "dec")
-        awaitload(case)
-        snap("dec" + case)
-        page.locator("#synth").click()
-        page.locator("#segmented").click()
-        page.select_option("#bundle", "15")
-    page.locator("#reset").click()
-    page.locator("#tract").click()
-    digests = []
-    for base in ["flair", "fa", "dec", "dwi", "md", "rd", "b0", "ad"]:
-        page.select_option("#base", base)
-        awaitload("05")
-        digests.append(img("ax"))
-    assert len(set(digests)) == 8
-    for plane in ["axial", "coronal", "sagittal", "multi_row", "three", "multi_3d"]:
-        page.locator('[data-plane="' + plane + '"]').click()
-        assert page.locator("#stage section:visible").count() == {
-            "multi_row": 3,
-            "multi_3d": 4,
-        }.get(plane, 1)
-    page.locator("#reset").click()
-    target = page.evaluate("""() => {
-      const z = pos[2], map = picks[2], labels = vol.labels;
-      for (let y = 72; y < 132; y++)
-        for (let x = 60; x < 150; x++) {
-          const px = Math.round((191.5 - x) * 3),
-            py = Math.round((191.5 - y) * 3),
-            label = map[py * 576 + px],
-            k = (x * 192 + y) * 192 + z;
-          if (label && labels?.[k])
-            return {
-              x,
-              y,
-              region: lmap[labels[k]].name,
-              tract: longName(BUNDLES[label - 1]),
-            };
-        }
+    page.evaluate("""async () => {
+        await Promise.all(document.getAnimations().filter(a => a.transitionProperty === 'width')
+            .map(a => a.finished.catch(() => {})));
     }""")
-    assert target
-    point = page.evaluate("""({x, y}) => {
-      const r = document.getElementById('ax').getBoundingClientRect(),
-        s = Math.min(r.width, r.height);
-      return {
-        x: r.width / 2 + (95.5 - x) * s / 192,
-        y: r.height / 2 + (95.5 - y) * s / 192,
-      };
-    }""", target)
-    page.locator("#ax").click(position=point)
-    assert page.evaluate("[pos[0], pos[1]]") == [target["x"], target["y"]]
-    readout = page.locator("#region").inner_text()
-    assert target["region"] in readout and target["tract"] in readout, [
-        target,
-        readout,
+    page.screenshot(path=screenshots / f"diffusion-{width}x{height}.png")
+
+
+def check_touch(context, page):
+    devtools = context.new_cdp_session(page)
+    axial = page.locator("#ax")
+    x, y = center(axial)
+    page.touchscreen.tap(x, y)
+    page.touchscreen.tap(x, y)
+    expect(page.locator("#mv-stage")).to_have_class("mv-stage layout-axial")
+    x, y = center(axial)
+    page.touchscreen.tap(x, y)
+    page.touchscreen.tap(x, y)
+    expect(page.locator("#mv-stage")).to_have_class("mv-stage layout-multi_3d")
+
+    for canvas, hud in (("#ax", "#wl-ax"), ("#three", "#angle")):
+        x, y = center(page.locator(canvas))
+        old_coords = coords(page)
+        for kind, spread in (("touchStart", 13), ("touchMove", 26), ("touchMove", 32)):
+            devtools.send(
+                "Input.dispatchTouchEvent",
+                {
+                    "type": kind,
+                    "touchPoints": [
+                        {"x": x - spread, "y": y, "id": 1},
+                        {"x": x + spread, "y": y, "id": 2},
+                    ],
+                },
+            )
+        devtools.send(
+            "Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []}
+        )
+        expect(page.locator(hud)).to_contain_text("×")
+        assert coords(page) == old_coords
+    devtools.detach()
+
+
+def check_interactions(page, requests, offline):
+    await_scan(page)
+    if not offline:
+        assert requests == ["sub-05/core.bin", "sub-05/thumbnails.bin"], requests
+    page.wait_for_function("""() => [...document.querySelectorAll('.mv-map-thumb canvas')].every(c =>
+        c.getContext('2d').getImageData(0, 0, 64, 64).data.some((v, i) => i % 4 !== 3 && v > 0))""")
+    assert page.locator(".mv-map-name").all_inner_texts() == list(SERIES.values())
+    assert page.locator(".mv-seg-name").all_text_contents() == [
+        "Tractography",
+        "SynthSeg",
     ]
-    page.locator("#three").hover()
-    page.mouse.down()
-    page.mouse.move(500, 350, steps=4)
-    page.mouse.up()
-    assert page.locator("#angle").inner_text() != "55° / 15°"
-    page.locator("#methodsTab").click()
-    assert page.locator("#methods").is_visible()
-    page.locator("#viewerTab").click()
-    page.set_viewport_size({"width": 390, "height": 844})
-    snap("mobile")
-    assert page.evaluate("document.body.scrollWidth<=innerWidth")
-    page.set_viewport_size({"width": 320, "height": 844})
-    assert page.evaluate("document.body.scrollWidth<=innerWidth")
-    assert not errors, errors
-    mobile = b.new_page(viewport={"width": 390, "height": 844})
-    mobile.set_default_timeout(90000)
-    mobile_errors = []
-    mobile.on("pageerror", lambda e: mobile_errors.append(str(e)))
-    mobile.goto(url)
-    mobile.wait_for_function(
-        "()=>document.querySelector('#loading').hidden && vol.id==='05'"
+    axial, axial_wl, model = (page.locator(s) for s in ("#ax", "#wl-ax", "#three"))
+    original, original_3d = (viewport_hash(page, s) for s in ("#ax", "#three"))
+    assert coords(page) == ["97/192", "97/192", "107/192"]
+
+    # Contrast actually changes pixels during the drag, with the slice held still.
+    x, y = center(axial)
+    page.mouse.move(x, y)
+    page.mouse.down(button="right")
+    page.mouse.move(x + 25, y + 35, steps=5)
+    assert axial_wl.inner_text() != "W: 255 L: 128"
+    assert viewport_hash(page, "#ax") != original
+    assert coords(page) == ["97/192", "97/192", "107/192"]
+    page.mouse.up(button="right")
+    page.locator("#mv-tool-reset").click()
+    expect(axial_wl).to_have_text("W: 255 L: 128")
+    page.locator("#mv-tool-wl").click()
+    drag(page, axial, 25, -35)
+    assert axial_wl.inner_text() != "W: 255 L: 128"
+    page.locator("#mv-tool-reset").click()
+    drag(page, axial, 0, 32)
+    assert coords(page)[2] == "99/192"
+    axial.dblclick()
+    expect(page.locator(".mv-pane:visible")).to_have_count(1)
+    axial.dblclick()
+    expect(page.locator(".mv-pane:visible")).to_have_count(4)
+    drag(page, model, 45, 30)
+    assert viewport_hash(page, "#three") != original_3d
+
+    # Text and erasure, including right-drag with the annotation layer active.
+    page.locator("#mv-tool-reset").click()
+    open_menu(page, "annot").locator('[data-annot="arrow"]').click()
+    drag(page, axial, 23, 30, button="right")
+    assert axial_wl.inner_text() != "W: 255 L: 128"
+    assert page.locator(".mv-modal").is_hidden()
+    x, y = center(axial)
+    try:
+        for offset, drag_to in ((-45, None), (12, (x + 55, y + 15))):
+            page.mouse.move(x + offset, y)
+            page.mouse.down()
+            if drag_to:
+                page.mouse.move(*drag_to, steps=5)
+            page.mouse.up()
+            modal = page.locator(".mv-modal")
+            expect(modal).to_be_visible()
+            modal.get_by_role("textbox").fill("Test annotation")
+            modal.get_by_role("button", name="Save").click()
+        overlay = page.locator("#annot-ax")
+        has_pixels = (
+            "c => c.getContext('2d').getImageData(0,0,c.width,c.height).data.some(v=>v)"
+        )
+        assert overlay.evaluate(has_pixels)
+        open_menu(page, "reset").get_by_text("Flip Horizontal").click()
+        expect(page.locator("#pane-axial .mv-orient-l")).to_have_text("L")
+        open_menu(page, "annot").locator('[data-annot="eraser"]').click()
+        page.mouse.click(x - 45, y)
+        assert overlay.evaluate(has_pixels)
+        page.mouse.click(x + 45, y)
+        page.mouse.click(x - 12, y)
+        assert not overlay.evaluate(has_pixels)
+    finally:
+        page.locator("#mv-tool-reset").click()
+
+    # Switching layers is exclusive and preserves the tractogram for reference.
+    tract = page.locator('[data-seg-id="tract"]')
+    synth = page.locator('[data-seg-id="synth"]')
+    expect(tract.locator("[data-op-val]")).to_have_text("40%")
+    expect(synth.locator("[data-op-val]")).to_have_text("40%")
+    synth.locator(".mv-switch").click()
+    await_scan(page)
+    expect(tract.locator(".mv-switch")).to_have_attribute("aria-checked", "false")
+    expect(synth.locator(".mv-switch")).to_have_attribute("aria-checked", "true")
+    if not offline:
+        assert requests == [
+            "sub-05/core.bin",
+            "sub-05/thumbnails.bin",
+            "sub-05/labels.bin",
+        ], requests
+    assert viewport_hash(page, "#ax") != original
+    assert viewport_hash(page, "#three") == original_3d
+
+    synth.locator(".mv-seg-expand-btn").click()
+    synth.locator(".mv-label-search").fill("Hippocampus")
+    labels = synth.locator(".mv-label-chip")
+    expect(labels).to_have_count(2)
+    before = coords(page)
+    labels.first.click()
+    expect(page.locator("#mv-selected-seg-text")).to_contain_text(
+        "hippocampus", ignore_case=True
     )
-    assert mobile.locator("#stage").get_attribute("class") == "axial"
+    assert coords(page) != before
+    x, y, z = voxel(page)
+    examples = ROOT / "docs/examples/sub-05"
+    region_id = int(labels.first.get_attribute("title").split(":")[0])
     assert (
-        mobile.locator('[data-plane="axial"]').get_attribute("aria-pressed")
-        == "true"
+        gzip.decompress((examples / "labels.bin").read_bytes())[(x * 192 + y) * 192 + z]
+        == region_id
     )
-    visible = mobile.locator("#stage section:visible")
-    assert visible.count() == 1 and visible.first.get_attribute("id") == "axial"
-    mobile.locator('[data-plane="multi_3d"]').click()
-    assert mobile.locator("#stage").get_attribute("class") == "multi_3d"
-    mobile.locator("#reset").click()
-    assert mobile.locator("#stage").get_attribute("class") == "axial"
-    assert mobile.evaluate("document.body.scrollWidth<=innerWidth")
-    assert not mobile_errors, mobile_errors
-    mobile.close()
-    print("Viewer checks passed")
-    b.close()
+    labels.first.click()
+    assert "active" not in labels.first.get_attribute("class").split()
+    synth.locator(".mv-seg-expand-btn").click()
+
+    tract.locator(".mv-seg-expand-btn").click()
+    tract.locator(".mv-label-search").fill("CoRtIcOsPiNaL")
+    expect(tract.locator(".mv-label-chip")).to_have_text(["CST left", "CST right"])
+    before = coords(page)
+    page.locator("#mv-master-seg").click()
+    tract.locator(".mv-label-chip").first.click()
+    await_scan(page)
+    assert coords(page) != before
+    if not offline:
+        assert requests.count("sub-05/mask-15.bin") == 1, requests
+    expect(page.locator("#mv-master-seg")).to_have_attribute("aria-checked", "true")
+    expect(synth.locator(".mv-switch")).to_have_attribute("aria-checked", "false")
+    expect(page.locator("#mv-selected-seg-text")).to_contain_text("Corticospinal tract")
+    expect(page.locator("#mv-show-mask")).to_be_checked()
+    scan = (examples / "core.bin").read_bytes()
+    _, header_size = struct.unpack_from("<II", scan)
+    affine = json.loads(scan[8 : 8 + header_size])["transform"]
+    xyz = (*voxel(page), 1)
+    a, b, c = [
+        round(sum(u * v for u, v in zip(row, xyz)))
+        for row in (affine[:4], affine[4:8], affine[8:])
+    ]
+    mask_index = (a * 160 + b) * 96 + c
+    assert gzip.decompress((examples / "mask-15.bin").read_bytes())[mask_index >> 3] & (
+        128 >> (mask_index & 7)
+    )
+    tract.locator(".mv-label-chip").first.click()
+    assert not tract.locator(".mv-label-chip").first.evaluate(
+        "el => el.classList.contains('active')"
+    )
+    tract.locator(".mv-label-search").fill("no such tract")
+    expect(tract.locator(".mv-label-chip")).to_have_count(0)
+    tract.locator(".mv-label-search").fill("")
+    expect(tract.locator(".mv-label-chip")).to_have_count(73)
+
+    tract.locator('[data-tmode="standard"]').click()
+    rgb_paths = viewport_hash(page, "#three")
+    assert rgb_paths != original_3d
+    tract.locator('[data-tmode="voxel"]').click()
+    rgb_voxels = viewport_hash(page, "#three")
+    assert rgb_voxels not in (original_3d, rgb_paths)
+    page.locator("#mv-len-slider").press("ArrowRight")
+    expect(page.locator("#mv-len-val")).to_have_text("70 mm")
+    assert viewport_hash(page, "#three") != rgb_voxels
+    page.locator("#mv-tool-reset").click()
+    expect(tract.locator('[data-tmode="segmented"]')).to_have_attribute(
+        "aria-pressed", "true"
+    )
+    expect(page.locator("#mv-len-val")).to_have_text("65 mm")
+
+    page.locator("#mv-master-seg").click()
+    digests = set()
+    for map_id in SERIES:
+        page.locator(f'[data-map-id="{map_id}"]').click()
+        await_scan(page)
+        digests.add(viewport_hash(page, "#ax"))
+    assert len(digests) == len(SERIES)
+    for case in ("02", "03", "06", "15", "05"):
+        select_scan(page, case)
+        assert page.locator("#mv-patient-title").inner_text() == f"sub-{case}"
+        assert viewport_hash(page, "#ax") != original
+    page.locator('[data-map-id="flair"]').click()
+    for layout, count in (
+        ("axial", 1),
+        ("coronal", 1),
+        ("sagittal", 1),
+        ("multi_row", 3),
+        ("three", 1),
+        ("multi_3d", 4),
+    ):
+        choose_layout(page, layout)
+        expect(page.locator(".mv-pane:visible")).to_have_count(count)
+    choose_layout(page, "three")
+    with page.expect_download() as download:
+        page.locator("#mv-tool-capture").click()
+    assert download.value.suggested_filename == "sub-05_tractogram.png"
+    page.locator("#mv-tool-reset").click()
+    expect(page.locator(".mv-pane:visible")).to_have_count(4)
+    page.locator("#mv-methodology-btn").click()
+    expect(page.locator("#mv-methodology-view")).to_be_visible()
+    expect(page.locator("#mv-methodology-view")).to_contain_text("OpenNeuro ds004910")
+    page.locator("#mv-methodology-btn").click()
+    expect(page.locator(".mv-pane:visible")).to_have_count(4)
+    assert "Opacity" not in page.locator("#mv-metrics-grid").inner_text()
+
+
+def check_failed_scan(page, url):
+    # Explicit failure and retry must never put fallback imagery under a real subject.
+    def route_first_request(route):
+        route.fulfill(status=503, body="Temporarily unavailable")
+
+    page.route("**/sub-05/core.bin", route_first_request, times=1)
+    page.goto(url, wait_until="domcontentloaded", timeout=90_000)
+    expect(page.locator("#mv-loading-text")).to_contain_text("Could not load sub-05")
+    expect(page.locator("#mv-loading")).to_be_visible()
+    expect(page.locator("#mv-metrics-grid")).to_be_empty()
+    page.locator("#retryLoad").click()
+    await_scan(page)
+
+
+def main():
+    url = os.environ.get("VIEWER_URL")
+    if not url:
+        html = os.environ.get("VIEWER_HTML")
+        if html:
+            url = Path(html).resolve().as_uri()
+        else:
+            server = ThreadingHTTPServer(
+                ("127.0.0.1", 0), partial(StaticHandler, directory=str(ROOT / "docs"))
+            )
+            Thread(target=server.serve_forever, daemon=True).start()
+            url = f"http://127.0.0.1:{server.server_port}/"
+    offline = urlsplit(url).scheme == "file"
+    screenshots = Path(
+        os.environ.get("VIEWER_SCREENSHOTS", ROOT / "results/intermediate")
+    )
+    screenshots.mkdir(exist_ok=True, parents=True)
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            executable_path=os.environ.get("CHROMIUM_PATH"), headless=True
+        )
+        for width, height in VIEWPORTS:
+            mobile = width == 390
+            context = browser.new_context(
+                viewport={"width": width, "height": height},
+                has_touch=mobile,
+                is_mobile=mobile,
+                offline=offline,
+            )
+            page = context.new_page()
+            page.set_default_timeout(15_000)
+            errors, requests, remote_requests = [], [], []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.on(
+                "console",
+                lambda msg: errors.append(msg.text) if msg.type == "error" else None,
+            )
+
+            def track(request):
+                if "/examples/" in request.url:
+                    requests.append(request.url.split("/examples/", 1)[1])
+                if offline and request.url.startswith(("http:", "https:")):
+                    remote_requests.append(request.url)
+
+            page.on("request", track)
+            page.goto(url, wait_until="domcontentloaded", timeout=90_000)
+            check_layout(page, width, height, screenshots)
+            if width == 1440:
+                check_interactions(page, requests, offline)
+            if mobile:
+                check_touch(context, page)
+            assert not errors and not remote_requests, (errors, remote_requests)
+            context.close()
+            print(f"Passed {width}x{height}", flush=True)
+        if not offline and not os.environ.get("VIEWER_URL"):
+            check_failed_scan(browser.new_page(), url)
+            print("Passed unavailable scan and retry", flush=True)
+        browser.close()
+
+
+if __name__ == "__main__":
+    main()
