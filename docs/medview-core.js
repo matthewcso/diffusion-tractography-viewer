@@ -890,6 +890,7 @@
       this.els.rightRail.addEventListener("click", () => {
         if (this.state.rightCollapsed) toggleRightRail();
       });
+      this._wireRailResize();
 
       this.els.masterSeg.addEventListener("click", () => {
         this.state.masterSegOn = !this.state.masterSegOn;
@@ -897,6 +898,44 @@
         this.els.masterSeg.setAttribute("aria-checked", String(this.state.masterSegOn));
         if (!this.state.masterSegOn) this.setSelectedSegment(null);
         this.cfg.onMasterSegToggle(this.state.masterSegOn);
+      });
+    }
+
+    _wireRailResize() {
+      const rail = this.els.rightRail;
+      const handle = document.createElement("div");
+      handle.className = "mv-rail-resize";
+      handle.tabIndex = 0;
+      handle.setAttribute("role", "separator");
+      handle.setAttribute("aria-label", "Resize Segmentations panel");
+      handle.setAttribute("aria-orientation", "vertical");
+      rail.prepend(handle);
+      const setWidth = (width) => {
+        const workspace = rail.parentElement.getBoundingClientRect();
+        const maximum = window.matchMedia("(max-width: 768px)").matches
+          ? Math.max(220, workspace.width - 12)
+          : Math.max(220, workspace.width - this.els.leftRail.offsetWidth - 260);
+        const value = Math.round(Math.max(220, Math.min(maximum, width)));
+        rail.style.setProperty("--mv-panel-width", value + "px");
+        handle.setAttribute("aria-valuemin", "220");
+        handle.setAttribute("aria-valuemax", String(Math.round(maximum)));
+        handle.setAttribute("aria-valuenow", String(value));
+        window.dispatchEvent(new Event("resize"));
+      };
+      handle.addEventListener("pointerdown", (event) => {
+        if (event.button !== 0 || this.state.rightCollapsed) return;
+        event.preventDefault();
+        handle.setPointerCapture(event.pointerId);
+      });
+      handle.addEventListener("pointermove", (event) => {
+        if (handle.hasPointerCapture(event.pointerId)) {
+          setWidth(rail.getBoundingClientRect().right - event.clientX);
+        }
+      });
+      handle.addEventListener("keydown", (event) => {
+        if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+        event.preventDefault();
+        setWidth(rail.offsetWidth + (event.key === "ArrowLeft" ? 20 : -20));
       });
     }
 
@@ -1129,6 +1168,8 @@
     }
 
     renderBaseMaps(maps) {
+      const initial = !this._seriesInitialized;
+      this._seriesInitialized = true;
       this.cfg.baseMaps = maps;
       const list = this.els.baseMapsList;
       list.innerHTML = "";
@@ -1154,6 +1195,12 @@
         });
         list.appendChild(card);
       });
+      if (initial && maps.length === 1) {
+        this.state.leftCollapsed = true;
+        this.els.leftRail.classList.add("collapsed");
+        this.els.leftCollapse.innerHTML = ICONS.chevRight;
+        this.els.leftCollapse.title = "Expand Series";
+      }
     }
 
     renderSegmentations(segs) {

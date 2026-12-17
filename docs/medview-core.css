@@ -443,7 +443,26 @@ button {
 }
 
 .mv-right-rail {
-  width: var(--mv-right-w);
+  position: relative;
+  width: var(--mv-panel-width, var(--mv-right-w));
+}
+
+.mv-rail-resize {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 7px;
+  z-index: 3;
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.mv-rail-resize:hover,
+.mv-rail-resize:focus-visible {
+  background: var(--mv-accent-border);
+}
+
+.mv-rail.collapsed .mv-rail-resize {
+  display: none;
 }
 
 .mv-rail.collapsed {
@@ -1543,6 +1562,10 @@ input[type="range"].mv-slider::-moz-range-thumb {
   .mv-right-rail {
     width: 100%;
     max-height: 300px;
+  }
+  .mv-right-rail:not(.collapsed) {
+    width: min(100%, var(--mv-panel-width, 100%));
+    align-self: flex-end;
   }
   .mv-left-rail .mv-rail-body {
     flex-direction: row;

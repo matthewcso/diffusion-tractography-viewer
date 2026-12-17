@@ -18,7 +18,7 @@ Apply these governance principles when integrating MedView Core with an imaging 
 3. **Series Types Only — No Series Descriptions or Badges**:
    - Display **only the concise series type** (e.g., `FLAIR`, `DWI`, `FA`, `CT Chest`) alongside its compact half-height (`~54px`) thumbnail.
    - Do **not** add series description subtitles or decorative modality badges inside `Series` cards.
-   - Create each thumbnail from its own series. When full volumes load on demand, ship compact source-derived previews to avoid adding full-volume requests to startup. At tablet and phone widths, display multiple cards in a horizontally scrollable strip so the list leaves room for all four viewports.
+   - Create each thumbnail from its own series. When full volumes load on demand, ship compact source-derived previews to avoid adding full-volume requests to startup. Collapse Series initially when it contains one image. Allow users to expand it. At tablet and phone widths, display multiple cards in a horizontally scrollable strip so the list leaves room for all four viewports.
 4. **Canonical Segmentation Names Only & Mutual Exclusion**:
    - Display **concise canonical names only** on segmentation rows — **never** add subtitle descriptions under segmentation items (e.g., Diffusion MRI: `Tractography`, `SynthSeg`; Regional FLAIR: `Macrostructural Damage`, `Microstructural Integrity`, `SynthSeg`, `Harvard-Oxford`).
    - Primary segmentation overlays are **mutually exclusive**: enabling one segmentation layer automatically disables competing segmentation overlays (e.g., turning `Tractography` ON turns `SynthSeg` OFF, and vice versa) so labels never muddy each other.
@@ -190,6 +190,7 @@ Before returning any new or migrated viewer to the user, agents MUST run automat
 - [ ] **Right-click W/L check**: Right-click + drag smoothly updates W/L values and image contrast with **zero selection box** drawn mid-drag; Reset restores default W/L and 4-pane layout.
 - [ ] **Default 4-pane & mobile gestures**: Fresh load at `390×844` opens in 4-pane (`multi_3d`); double-tap maximizes and restores; two-finger pinch zooms cleanly.
 - [ ] **Collapsible rails**: Left rail is titled `Series` (zero `"Base Image Maps"` text, no descriptions/badges); both `Series` and `Segmentations` collapse to edge strips (or compact bars on mobile), expand the stage, and re-expand on click.
+- [ ] **Panel defaults and resizing**: Start Series collapsed when it contains one image. Keep it expandable. Verify that the Segmentations panel can be resized horizontally using its left edge or keyboard arrows on desktop and touch layouts.
 - [ ] **Segmentations**: Zero subtitle descriptions; primary layers are mutually exclusive; clicking any label/bundle/band auto-enables, highlights, and jumps the crosshair to the ROI.
 - [ ] **Annotations & HUD**: `Annotation` arrow tool opens the inline text modal and draws labels; `Eraser` removes them; quadrant titles (`AXIAL`, `CORONAL`, `SAGITTAL`, `3D`) never collide with slice or angle readouts on `960px` or `390px`.
 - [ ] **Metrics**: Bottom `IMAGE METRICS` contains only real acquisition parameters and real extracted values (zero filler rows).
